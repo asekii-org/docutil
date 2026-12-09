@@ -1,0 +1,551 @@
+module DocUtil::Markdown
+  # Parses Markdown into nodes of a `Builder` as the text streams in:
+  # CommonMark blocks, with GFM tables and strikethrough.
+  #
+  # Streamed and whole input give the same nodes. Text after the last line
+  # break shows at once, and the nodes made for it are taken back
+  # (`Builder#remove`, `Builder#destroy`) when more text arrives.
+  #
+  # ```
+  # parser = DocUtil::Markdown::Parser.new(builder, root)
+  # parser.feed("# Title\n\nSome *text*")
+  # ```
+  class Parser(N) < Stream(N)
+    # Follows the strategy of CommonMark's appendix A: the blocks still
+    # open are live nodes, a line goes into the deepest open block it
+    # continues, and a closed block is never touched again. A paragraph
+    # is set again as lines join it; a paragraph followed by an underline
+    # becomes a heading, by a delimiter row a GFM table.
+    private enum Kind
+      Document
+      Quote
+      List
+      Item
+      Paragraph
+      Fence
+      Indented
+      Table
+    end
+
+    # An open block: its widget and what a line needs to continue it.
+    private class Block(N)
+      getter kind : Kind
+      getter node : N
+      # The indent of an item's content or of a fence.
+      property indent = 0
+      # The character of a fence, or of a list's bullet or delimiter.
+      property marker = '\0'
+      property fence_size = 0
+      property? ordered = false
+      # True when a blank line ended an item (on a list: its last item).
+      property? gap = false
+      # True while an item or code block holds nothing.
+      property? empty = true
+      # Blank lines an indented code block holds back.
+      property blanks = 0
+      # The paragraph a paragraph block shows.
+      property para : Paragraph(N)? = nil
+      # True while a list is tight; the items it holds.
+      property? tight = true
+      getter items = [] of N
+
+      def initialize(@kind : Kind, @node : N)
+      end
+    end
+
+    @stack : Array(Block(N))
+    @saved = [] of Block(N)
+    @touched = [] of Paragraph(N)
+    @s = ""
+    @pos = 0
+    @col = 0
+    @tab = false
+    @closed = true
+    @blank = false
+
+    # Adds the blocks to *root* with *builder*.
+    def initialize(builder @md : Builder(N), root : N)
+      super(@md)
+      @stack = [Block(N).new(Kind::Document, root)]
+    end
+
+    protected def save : Nil
+      @saved = @stack.map(&.dup)
+    end
+
+    protected def restore : Nil
+      @stack = @saved
+    end
+
+    protected def sync : Nil
+      @touched.each &.render
+      @touched.clear
+    end
+
+    protected def line(text : String) : Nil
+      @s = text
+      @pos = @col = 0
+      @tab = false
+      @blank = false
+      place
+      @stack.each { |b| b.gap = false if b.kind.item? } unless @blank
+    end
+
+    # Puts the line in the deepest open block it continues, or in new
+    # blocks it starts.
+    private def place : Nil
+      last = 0
+      (1...@stack.size).each do |i|
+        case continues?(@stack[i])
+        when nil
+          close(i)
+          return
+        when false then break
+        end
+        last = i
+      end
+      @closed = last == @stack.size - 1
+      c = last
+      loop do
+        k = @stack[c].kind
+        break if k.fence? || k.indented?
+        np, ind = nonspace
+        if ind >= 4
+          break if k.paragraph? || k.table? || np >= @s.bytesize
+          advance(4)
+          c = open(c, @md.code(nil), Kind::Indented)
+          break
+        end
+        ch = char(np)
+        if ch == '>'
+          skip(np, ind)
+          step(1)
+          advance(1) if char(@pos).in?(' ', '\t')
+          c = open(c, @md.quote, Kind::Quote)
+          next
+        end
+        if ch == '#' && (level = atx?(np))
+          heading = @md.heading(level, Inline.spans(atx_text(np + level)))
+          open(c, heading)
+          return
+        end
+        if ch.in?('`', '~') && fence(c, np, ind)
+          return
+        end
+        if k.paragraph? && (level = setext?(np))
+          para = @stack[c].para.not_nil!
+          heading = @md.heading(level, Inline.spans(para.raw))
+          swap(@stack[c - 1].node, para.node, heading)
+          close(c)
+          return
+        end
+        if k.paragraph? && table(c, np)
+          return
+        end
+        if thematic?(np)
+          open(c, @md.rule)
+          return
+        end
+        if item = item(c, np, ind)
+          c = item
+          next
+        end
+        break
+      end
+      @blank = blank?(@pos)
+      tip = @stack.last
+      if !@closed && !@blank && tip.kind.paragraph?
+        append(tip, rest.lstrip)
+        return
+      end
+      close(c + 1)
+      b = @stack[c]
+      case b.kind
+      when .fence?
+        code(b, rest)
+      when .indented?
+        if @blank
+          b.blanks += 1 unless b.empty?
+        else
+          code(b, "\n" * b.blanks + rest)
+          b.blanks = 0
+        end
+      when .paragraph?
+        append(b, rest.lstrip)
+      when .table?
+        row(b, cells(rest))
+      else
+        if @blank
+          (1..c).each { |i| @stack[i].gap = true if @stack[i].kind.item? }
+        else
+          para = Paragraph(N).new(@md)
+          c = open(c, para.node, Kind::Paragraph)
+          @stack[c].para = para
+          append(@stack[c], rest.lstrip)
+        end
+      end
+    end
+
+    # Returns true when the line continues *b*, consuming its prefix; nil
+    # when it closes *b* and is used up.
+    private def continues?(b : Block(N)) : Bool?
+      np, ind = nonspace
+      blank = np >= @s.bytesize
+      case b.kind
+      when .quote?
+        return false unless ind < 4 && char(np) == '>'
+        skip(np, ind)
+        step(1)
+        advance(1) if char(@pos).in?(' ', '\t')
+      when .item?
+        if blank
+          return false if b.empty?
+          skip(np, ind)
+        elsif ind >= b.indent
+          advance(b.indent)
+        else
+          return false
+        end
+      when .fence?
+        if ind < 4 && char(np) == b.marker
+          n = run(np, b.marker)
+          return nil if n >= b.fence_size && blank?(np + n)
+        end
+        advance(Math.min(ind, b.indent))
+      when .indented?
+        if ind >= 4
+          advance(4)
+        elsif blank
+          skip(np, ind)
+        else
+          return false
+        end
+      when .paragraph?, .table?
+        return !blank
+      end
+      true
+    end
+
+    # Adds *node* to the open block at *c*, after closing the blocks that
+    # cannot hold it; opens it as a block of *kind* when given. Returns
+    # the index of the block that holds what follows.
+    private def open(c : Int32, node : N, kind : Kind? = nil) : Int32
+      close(c + 1)
+      while (k = @stack[c].kind).paragraph? || k.table? || (k.list? && kind != Kind::Item)
+        close(c)
+        c -= 1
+      end
+      parent = @stack[c]
+      if parent.kind.item?
+        loosen(@stack[c - 1]) if !parent.empty? && parent.gap?
+        parent.empty = false
+      end
+      add(parent.node, node)
+      return c unless kind
+      @stack << Block(N).new(kind, node)
+      @stack.size - 1
+    end
+
+    # Closes the open blocks from index *i* on.
+    private def close(i : Int32) : Nil
+      while @stack.size > i
+        b = @stack.pop
+        @stack.last.gap = b.gap? if b.kind.item?
+      end
+      @closed = true
+    end
+
+    # Opens a fenced code block at *np*; returns false when there is none.
+    private def fence(c : Int32, np : Int32, ind : Int32) : Bool
+      ch = char(np)
+      n = run(np, ch)
+      return false if n < 3
+      info = @s.byte_slice(np + n).strip
+      return false if ch == '`' && info.includes?('`')
+      language = info.split(' ', 2).first?.presence
+      c = open(c, @md.code(language), Kind::Fence)
+      b = @stack[c]
+      b.marker = ch
+      b.fence_size = n
+      b.indent = ind
+      true
+    end
+
+    # Turns the paragraph at *c* into a table when the line is a
+    # delimiter row as wide as its last line; returns false when not.
+    private def table(c : Int32, np : Int32) : Bool
+      return false unless char(np).in?('|', ':', '-') && @s.byte_index('|'.ord.to_u8, np)
+      delims = cells(@s.byte_slice(np))
+      return false unless delims.all? &.matches?(/\A:?-+:?\z/)
+      para = @stack[c].para.not_nil!
+      head, nl, last = para.raw.rpartition('\n')
+      header = cells(last)
+      return false unless header.size == delims.size
+      aligns = delims.map do |d|
+        if d.ends_with?(':')
+          d.starts_with?(':') ? Align::Center : Align::End
+        else
+          Align::Start
+        end
+      end
+      table = @md.table(aligns)
+      if nl.empty?
+        swap(@stack[c - 1].node, para.node, table)
+        close(c)
+        @stack << Block(N).new(Kind::Table, table)
+      else
+        set(para, head)
+        open(c - 1, table, Kind::Table)
+      end
+      row(@stack.last, header)
+      true
+    end
+
+    # Opens a list item at *np*, and a list when the open one differs;
+    # returns the index of the item, or nil when the line starts none.
+    private def item(c : Int32, np : Int32, ind : Int32) : Int32?
+      ch = char(np)
+      start = 0
+      if ch.in?('-', '+', '*')
+        width = 1
+      elsif ch.ascii_number?
+        j = np
+        while j < np + 9 && char(j).ascii_number?
+          j += 1
+        end
+        return nil unless char(j).in?('.', ')')
+        start = @s.byte_slice(np, j - np).to_i
+        width = j - np + 1
+        ch = char(j)
+      else
+        return nil
+      end
+      after = np + width
+      return nil unless after >= @s.bytesize || char(after).in?(' ', '\t')
+      ordered = width > 1 || ch.in?('.', ')')
+      sp_np, sp = nonspace(after, @col + ind + width)
+      empty = sp_np >= @s.bytesize
+      if @stack[c].kind.paragraph?
+        return nil if empty || (ordered && start != 1)
+      end
+      skip(np, ind)
+      step(width)
+      if empty || sp >= 5
+        advance(1)
+        content = ind + width + 1
+      else
+        advance(sp)
+        content = ind + width + sp
+      end
+      close(c + 1)
+      b = @stack[c]
+      if b.kind.list? && b.marker == ch && b.ordered? == ordered
+        loosen(b) if b.gap?
+      else
+        c = open(c, @md.list(ordered, start), Kind::List)
+        b = @stack[c]
+        b.marker = ch
+        b.ordered = ordered
+      end
+      node = @md.item(b.tight?)
+      c = open(c, node, Kind::Item)
+      b.items << node
+      log { b.items.pop; nil }
+      @stack[c].indent = content
+      c
+    end
+
+    # Makes the list of block *b* loose: blank rows between items, and
+    # between the blocks of an item.
+    private def loosen(b : Block(N)) : Nil
+      return unless b.tight?
+      b.tight = false
+      @md.tight(b.node, b.items, false)
+      log do
+        b.tight = true
+        @md.tight(b.node, b.items, true)
+      end
+    end
+
+    private def append(b : Block(N), text : String) : Nil
+      para = b.para.not_nil!
+      set(para, para.raw.empty? ? text : "#{para.raw}\n#{text}")
+    end
+
+    private def set(para : Paragraph, raw : String) : Nil
+      old = para.raw
+      para.raw = raw
+      @touched << para
+      log do
+        para.raw = old
+        @touched << para
+        nil
+      end
+    end
+
+    private def code(b : Block(N), text : String) : Nil
+      block = b.node
+      size = @md.bytesize(block)
+      @md.append(block, b.empty? ? text : "\n#{text}")
+      b.empty = false
+      log { @md.truncate(block, size) }
+    end
+
+    private def row(b : Block(N), cells : Array(String)) : Nil
+      table = b.node
+      size = @md.rows(table)
+      @md.add_row(table, cells.map { |t| Inline.spans(t) })
+      log { @md.truncate_rows(table, size) }
+    end
+
+    # Returns the level of an ATX heading at *np*, or nil.
+    private def atx?(np : Int32) : Int32?
+      n = run(np, '#')
+      n if n <= 6 && (np + n >= @s.bytesize || char(np + n).in?(' ', '\t'))
+    end
+
+    private def atx_text(from : Int32) : String
+      @s.byte_slice(from).strip.sub(/(?:\A|[ \t]+)#+\z/, "")
+    end
+
+    # Returns the level of a setext underline at *np*, or nil.
+    private def setext?(np : Int32) : Int32?
+      ch = char(np)
+      return nil unless ch.in?('=', '-')
+      ch == '=' ? 1 : 2 if blank?(np + run(np, ch))
+    end
+
+    private def thematic?(np : Int32) : Bool
+      ch = char(np)
+      return false unless ch.in?('*', '-', '_')
+      n = 0
+      (np...@s.bytesize).each do |i|
+        case char(i)
+        when ch        then n += 1
+        when ' ', '\t' then next
+        else                return false
+        end
+      end
+      n >= 3
+    end
+
+    # Returns the cells of a table row, split at unescaped pipes.
+    private def cells(text : String) : Array(String)
+      text = text.strip
+      text = text[1..] if text.starts_with?('|')
+      text = text[..-2] if text.ends_with?('|') && !text.ends_with?("\\|")
+      cells = [] of String
+      io = String::Builder.new
+      escaped = false
+      text.each_char do |ch|
+        if ch == '|' && !escaped
+          cells << io.to_s.strip
+          io = String::Builder.new
+        elsif ch == '|'
+          io.back(1)
+          io << ch
+        else
+          io << ch
+        end
+        escaped = ch == '\\' && !escaped
+      end
+      cells << io.to_s.strip
+    end
+
+    # Returns the byte and the indent in columns of the first character
+    # that is not a space or tab from *from*, at column *col*.
+    private def nonspace(from : Int32 = @pos, col : Int32 = @col) : {Int32, Int32}
+      i = from
+      c = col
+      while i < @s.bytesize
+        case @s.byte_at(i)
+        when 0x20_u8 then c += 1
+        when 0x09_u8 then c += 4 - c % 4
+        else              break
+        end
+        i += 1
+      end
+      {i, c - col}
+    end
+
+    private def skip(np : Int32, ind : Int32) : Nil
+      @pos = np
+      @col += ind
+      @tab = false
+    end
+
+    # Moves past *n* bytes of other than spaces or tabs.
+    private def step(n : Int32) : Nil
+      @pos += n
+      @col += n
+      @tab = false
+    end
+
+    # Moves past *cols* columns of spaces and tabs; a tab may be left
+    # partly consumed.
+    private def advance(cols : Int32) : Nil
+      while cols > 0 && @pos < @s.bytesize
+        case @s.byte_at(@pos)
+        when 0x20_u8
+          @pos += 1
+          @col += 1
+          cols -= 1
+        when 0x09_u8
+          w = 4 - @col % 4
+          if w <= cols
+            @pos += 1
+            @col += w
+            cols -= w
+            @tab = false
+          else
+            @col += cols
+            cols = 0
+            @tab = true
+          end
+        else
+          break
+        end
+      end
+    end
+
+    # Returns the rest of the line, a partly consumed tab as spaces.
+    private def rest : String
+      return @s.byte_slice(@pos) unless @tab
+      " " * (4 - @col % 4) + @s.byte_slice(@pos + 1)
+    end
+
+    private def blank?(from : Int32) : Bool
+      nonspace(from)[0] >= @s.bytesize
+    end
+
+    private def char(i : Int32) : Char
+      (b = @s.byte_at?(i)) ? b.unsafe_chr : '\0'
+    end
+
+    private def run(i : Int32, ch : Char) : Int32
+      j = i
+      while char(j) == ch
+        j += 1
+      end
+      j - i
+    end
+  end
+
+  # A paragraph: the text showing it, its Markdown and the Markdown the
+  # text was last styled from.
+  private class Paragraph(N)
+    getter node : N
+    property raw = ""
+    @shown = ""
+
+    def initialize(@md : Builder(N))
+      @node = @md.text
+    end
+
+    def render : Nil
+      return if @shown.same?(@raw)
+      @shown = @raw
+      @md.text(@node, Inline.spans(@raw))
+    end
+  end
+end

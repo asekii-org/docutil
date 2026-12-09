@@ -1,0 +1,12 @@
+name: docutil
+version: 0.1.0
+
+description: |
+  Streaming Markdown and reStructuredText parsers that build the nodes of any tree.
+
+authors:
+  - shpeckman
+
+crystal: ">= 1.22.0"
+
+license: MIT
