@@ -62,6 +62,17 @@ parser's `dir`), and builds the standard `#quote`, `#list_table` and
 
 `spec/spec_helper.cr` has a complete builder of each kind.
 
+## Guides
+
+- [Building trees](guides/builders.rst): feeding text, the base builder,
+  inline marks, testing a builder
+- [Markdown](guides/markdown.rst): what the parser reads and how it
+  builds, with an HTML builder
+- [reStructuredText](guides/restructured_text.rst): blocks, directives,
+  substitutions, with an HTML builder
+- [Writing parsers](guides/parsers.rst): a parser of your own on
+  `DocUtil::Stream`: lines, undo, `sync`, two strategies, an example
+
 ## Contributing
 
 1. Fork it (<https://github.com/asekii-org/docutil/fork>)

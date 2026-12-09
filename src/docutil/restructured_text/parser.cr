@@ -66,7 +66,7 @@ module DocUtil::RestructuredText
     @shown = [] of N
     @pending = [] of {N, String}
     @made = [] of {N, String}
-    @subs_seen = 0
+    @subs_shown = {} of String => String
     @loose = false
 
     # Parses into *root*, a node of *builder*; relative paths in directives
@@ -223,10 +223,10 @@ module DocUtil::RestructuredText
     # them, also those before the definition.
     private def resolve : Nil
       subs = @cur.subs
-      return if subs.empty?
+      return if subs.empty? && @subs_shown.empty?
       @made.each { |(t, raw)| @rst.text(t, Inline.spans(raw, subs)) }
-      return if subs.size == @subs_seen
-      @subs_seen = subs.size
+      return if subs == @subs_shown
+      @subs_shown = subs.dup
       @pending.each { |(t, raw)| @rst.text(t, Inline.spans(raw, subs)) }
     end
 

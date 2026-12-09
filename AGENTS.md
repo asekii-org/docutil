@@ -31,3 +31,7 @@
 - Inline: `Span(text, marks)`, `Mark` flags `Bold Italic Struck Code Link
   Note`, `Align` `Start Center End`.
 - Example builders: `spec/spec_helper.cr`. Run `crystal spec`.
+- Guides in `guides/`: `builders.rst`, `markdown.rst`,
+  `restructured_text.rst`, `parsers.rst` (subclassing `Stream(N)`:
+  `line`/`save`/`restore`, undo through `add`/`swap`/`log` while
+  `live?`, `sync` once per feed).

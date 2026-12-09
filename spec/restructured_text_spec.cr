@@ -124,6 +124,11 @@ describe DocUtil::RestructuredText::Parser do
     root.children.first.text.should eq "Uses the name."
   end
 
+  it "shows the whole value of a substitution streamed after its reference" do
+    src = "Uses |name|.\n\nMore.\n\n.. |name| replace:: the name\n"
+    streamed(src, 1).children.first.text.should eq "Uses the name."
+  end
+
   it "numbers sections by the order their adornments appear" do
     rst("A\n~\n\nB\n*\n\nC\n~\n").children.map(&.kind).should eq ["h1", "h2", "h1"]
   end
