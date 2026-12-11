@@ -1,8 +1,8 @@
 name: docutil
-version: 0.1.0
+version: 0.1.1
 
 description: |
-  Streaming Markdown and reStructuredText parsers that build the nodes of any tree.
+  Streaming Markdown, reStructuredText, man page and AsciiDoc parsers that build the nodes of any tree.
 
 authors:
   - shpeckman

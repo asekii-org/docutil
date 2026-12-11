@@ -1,7 +1,7 @@
 module DocUtil
   # The inline markup on a piece of text.
   @[Flags]
-  enum Mark : UInt8
+  enum Mark : UInt16
     Bold
     Italic
     Struck
@@ -11,6 +11,12 @@ module DocUtil
     Link
     # A footnote or citation reference.
     Note
+    # Highlighted text, as AsciiDoc `#text#`.
+    Highlight
+    # Superscript.
+    Super
+    # Subscript.
+    Sub
   end
 
   # A piece of text in one set of marks.

@@ -46,13 +46,13 @@ module DocUtil::Markdown
       pieces.each do |p|
         next if p.text.empty?
         if p.flags != flags
-          spans << Span.new(io.to_s, Mark.new(flags.to_u8)) if io.bytesize > 0
+          spans << Span.new(io.to_s, Mark.new(flags.to_u16)) if io.bytesize > 0
           io = String::Builder.new
           flags = p.flags
         end
         io << p.text
       end
-      spans << Span.new(io.to_s, Mark.new(flags.to_u8)) if io.bytesize > 0
+      spans << Span.new(io.to_s, Mark.new(flags.to_u16)) if io.bytesize > 0
       spans
     end
 

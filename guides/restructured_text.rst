@@ -2,7 +2,8 @@ reStructuredText
 ================
 
 ``DocUtil::RestructuredText::Parser`` reads the Docutils blocks and
-builds them through a ``DocUtil::RestructuredText::Builder(N)``.
+builds them through a ``DocUtil::RestructuredText::Builder(N)``, a
+``DocUtil::BlockBuilder(N)`` with field lists and directives added.
 Directives go to the builder, which decides what each shows.
 
 .. code-block:: crystal
@@ -39,7 +40,9 @@ What it reads
 How blocks are built
 --------------------
 
-Unlike the Markdown builder, this one makes whole blocks: each method
+Unlike the Markdown builder, this one makes whole blocks, the methods of
+``DocUtil::BlockBuilder(N)`` that the man page and AsciiDoc builders share
+(see ``builders.rst``): each method
 gets the children of the block it makes and returns a new node. Only the
 top-level blocks reach ``add``, to the root.
 
@@ -72,15 +75,21 @@ block; a builder that keeps state per node should drop it in
   name shown as ``[1]``.
 - ``definitions(entries)``: pairs of a term and its definition's nodes.
 - ``table(columns, header, rows)``: each row lists only the cells that
-  start in it, as ``Cell(N)`` (``node``, ``colspan``, ``rowspan``);
-  *header* is true when the first row is a header.
+  start in it, as ``DocUtil::Cell(N)`` (``node``, ``colspan``,
+  ``rowspan``, ``align``, always ``Start`` here); *header* is true when
+  the first row is a header.
+- ``admonition(kind, children)``: the standard admonitions (``note``,
+  ``warning``, ``tip``, …) when ``directive`` keeps its default.
+  *kind* is the directive name.
 
 Directives
 ----------
 
 ``Builder#directive(d)`` returns the node a directive shows, or nil to
-show nothing. The default shows it as written, ``d.raw``, and so does a
-directive whose method raises, so an unknown directive is never lost.
+show nothing. The default shows the standard admonitions with
+``admonition`` and every other directive as written, ``d.raw``; call
+``super`` for the directives you do not handle. A directive whose method
+raises shows as written too, so an unknown directive is never lost.
 
 ``d`` is a ``DocUtil::RestructuredText::Directive(N)``:
 
@@ -111,7 +120,7 @@ directive whose method raises, so an unknown directive is never lost.
      when "epigraph"   then d.quote
      when "list-table" then d.list_table
      when "contents"   then nil
-     else                   d.raw
+     else                   super
      end
    end
 
@@ -160,8 +169,8 @@ A whole builder over the ``Element`` class of ``markdown.rst``:
      end
 
      def list(items : Array(Element), tight : Bool, ordered : Bool, start : Int32,
-              enumerator : DocUtil::RestructuredText::Enumerator,
-              delimiter : DocUtil::RestructuredText::Delimiter) : Element
+              enumerator : DocUtil::Enumerator,
+              delimiter : DocUtil::Delimiter) : Element
        wrap(ordered ? "ol" : "ul", items.map { |i| wrap("li", [i]) })
      end
 
@@ -177,7 +186,7 @@ A whole builder over the ``Element`` class of ``markdown.rst``:
        dl
      end
 
-     def table(columns : Int32, header : Bool, rows : Array(Array(DocUtil::RestructuredText::Cell(Element)))) : Element
+     def table(columns : Int32, header : Bool, rows : Array(Array(DocUtil::Cell(Element)))) : Element
        wrap("table", rows.map_with_index do |row, r|
          tag = header && r == 0 ? "th" : "td"
          wrap("tr", row.map { |c| wrap(tag, [c.node], %( colspan="#{c.colspan}" rowspan="#{c.rowspan}")) })
@@ -193,7 +202,7 @@ A whole builder over the ``Element`` class of ``markdown.rst``:
        when "contents"
          nil
        else
-         d.raw
+         super
        end
      end
 

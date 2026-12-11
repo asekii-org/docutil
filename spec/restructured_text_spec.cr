@@ -175,6 +175,10 @@ describe DocUtil::RestructuredText::Parser do
     rst(".. epigraph::\n\n   Words.\n\n   -- Someone\n").children.first.to_s.should eq %(quote[text("Words."), text("— Someone")])
   end
 
+  it "shows the standard admonitions with the builder's admonition by default" do
+    rst(".. warning:: Hot.\n\n   Very.\n").children.first.to_s.should eq %(admonition:warning[text("Hot."), text("Very.")])
+  end
+
   it "shows a directive whose builder method raises as written" do
     rst(".. boom:: x\n").children.first.to_s.should eq %(code:rst(".. boom:: x"))
   end

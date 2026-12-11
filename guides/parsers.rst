@@ -1,7 +1,7 @@
 Writing parsers
 ===============
 
-``DocUtil::Stream(N)`` is the base of both parsers. It takes chunks of
+``DocUtil::Stream(N)`` is the base of every parser here. It takes chunks of
 text, splits them into lines and takes back what the partial last line
 built; a subclass reads one line at a time and builds through a
 ``Builder(N)``. Write one for another markup language, a variant of one
@@ -66,7 +66,7 @@ default.
 Two strategies
 --------------
 
-The two parsers here keep their state in different ways; pick the one
+The parsers here keep their state in one of two ways; pick the one
 that fits the language.
 
 - Open blocks (``Markdown::Parser``). The state is a stack of the blocks
@@ -78,7 +78,8 @@ that fits the language.
   puts the copy back. Fits languages that CommonMark's two-phase
   algorithm fits: a block's kind is known from its first line, or changes
   only by a ``swap``.
-- Unsettled tail (``RestructuredText::Parser``). ``line`` only keeps the
+- Unsettled tail (``RestructuredText::Parser``, ``Man::Parser``,
+  ``AsciiDoc::Parser``). ``line`` only keeps the
   line. ``sync`` parses every line since the last settled block, removes
   the nodes it showed last time and shows the new ones. When it reads
   complete lines, it keeps every block but the last, which a later line
@@ -198,5 +199,5 @@ Two tests catch most streaming bugs:
 - Count ``destroy`` calls in the test builder, and check that the nodes
   taken back are not in the tree.
 
-``spec/markdown_spec.cr`` and ``spec/restructured_text_spec.cr`` do both
+The specs of each language in ``spec/`` do both
 for every construct in a sample document.

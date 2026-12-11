@@ -1,7 +1,8 @@
 Building trees
 ==============
 
-docutil parses Markdown and reStructuredText into a tree it does not own.
+docutil parses Markdown, reStructuredText, man pages (man and mdoc) and
+AsciiDoc into a tree it does not own.
 It never makes a node itself: it asks a builder you write, which returns
 nodes of any type ``N``, and it adds, removes and changes them only
 through that builder. A builder can make widgets, HTML elements, an AST
@@ -42,7 +43,7 @@ a new parser on an empty root.
 The base builder
 ----------------
 
-``DocUtil::Builder(N)`` holds what both languages need:
+``DocUtil::Builder(N)`` holds what every language needs:
 
 - ``add(parent, child)`` puts *child* at the end of *parent*.
 - ``remove(parent, child)`` takes *child*, a node the parser added, out
@@ -52,10 +53,69 @@ The base builder
   calls in a test.
 
 Each language adds the methods that make its blocks:
-``DocUtil::Markdown::Builder(N)`` (see ``markdown.rst``) and
-``DocUtil::RestructuredText::Builder(N)`` (see
-``restructured_text.rst``). A builder is a plain object; it may keep a
+``DocUtil::Markdown::Builder(N)`` (see ``markdown.rst``) changes blocks as
+lines arrive; the others make whole blocks through
+``DocUtil::BlockBuilder(N)``. A builder is a plain object; it may keep a
 reference to whatever makes your nodes.
+
+Whole blocks
+------------
+
+``DocUtil::BlockBuilder(N)`` is the base of
+``DocUtil::RestructuredText::Builder(N)`` (see ``restructured_text.rst``),
+``DocUtil::Man::Builder(N)`` (see ``man.rst``) and
+``DocUtil::AsciiDoc::Builder(N)`` (see ``asciidoc.rst``). Each method gets
+the children of the block it makes and returns a new node:
+
+- ``heading(level, spans)``: *level* is 1 for the outermost section.
+- ``text(spans)``: a paragraph, a term, a label.
+- ``rule``: a horizontal rule.
+- ``code(text, language)``: *language* is ``""`` when there is none.
+- ``column(children, gap)``: blocks in a sequence, *gap* blank rows
+  between them.
+- ``quote(children, attribution)``: a block quote or indented block;
+  *attribution* is a text node starting with ``—``, or nil.
+- ``list(items, tight, ordered, start, enumerator, delimiter)``: each item
+  one node; ``DocUtil::Enumerator`` and ``DocUtil::Delimiter`` say how an
+  ordered list numbers its items.
+- ``definitions(entries)``: pairs of a term and its definition's nodes.
+- ``table(columns, header, rows)``: each row lists only the cells that
+  start in it, as ``DocUtil::Cell(N)`` (``node``, ``colspan``,
+  ``rowspan``, ``align``).
+
+Three have defaults: ``meta(entries)`` gets a document's metadata as name
+and value pairs and shows nothing; ``admonition(kind, children)`` makes a
+quote led by the kind in bold; ``titled(spans, node)`` makes a column of
+the title and the node.
+
+A class has one superclass, so a builder for several languages is one
+class per language. Write the block methods once in a module and include
+it in each; the language's own methods stay in its class:
+
+.. code-block:: crystal
+
+   module Blocks
+     def add(parent : Element, child : Element) : Nil
+       parent.children << child
+     end
+
+     # remove, heading, text, rule, code, column, quote, list,
+     # definitions, table, …
+   end
+
+   class RstHtml < DocUtil::RestructuredText::Builder(Element)
+     include Blocks
+
+     # text(node, spans), fields, directive
+   end
+
+   class ManHtml < DocUtil::Man::Builder(Element)
+     include Blocks
+   end
+
+   class AsciiDocHtml < DocUtil::AsciiDoc::Builder(Element)
+     include Blocks
+   end
 
 Inline markup
 -------------
@@ -69,6 +129,8 @@ flags:
 - ``Link``: link and reference text, autolinks and bare URLs. Only the
   text arrives, not the target.
 - ``Note``: footnote and citation references, as ``[1]``.
+- ``Highlight``, ``Super``, ``Sub``: AsciiDoc ``#text#``, ``^text^`` and
+  ``~text~``.
 
 Marks combine: ``**`a`**`` is one span marked ``Bold | Code``. Neighbors
 with the same marks are joined, so each span is one run of one style;
@@ -85,17 +147,20 @@ map the marks to a style once per combination and cache it.
 Markdown turns the line breaks inside a paragraph into spaces, except
 hard breaks (two spaces or a backslash before the break), which stay as
 ``"\n"``. reStructuredText keeps every line break of a paragraph as
-``"\n"``.
+``"\n"``. See ``man.rst`` and ``asciidoc.rst`` for theirs.
 
-``DocUtil::Markdown::Inline.spans(raw)`` and
-``DocUtil::RestructuredText::Inline.spans(text, subs)`` parse inline
-markup alone, for a title or a label outside a document.
+``DocUtil::Markdown::Inline.spans(raw)``,
+``DocUtil::RestructuredText::Inline.spans(text, subs)``,
+``DocUtil::Man::Inline.spans(raw, strings)`` and
+``DocUtil::AsciiDoc::Inline.spans(raw, attributes)`` parse inline markup
+alone, for a title or a label outside a document.
 
 Testing a builder
 -----------------
 
 Feed the same source whole and one character at a time into two roots,
 and compare the trees. ``spec/spec_helper.cr`` has a complete builder of
-each language over a small ``Node`` class, which also counts
+each language over a small ``Node`` class, the block methods shared in a
+``BlockTree`` module, which also counts
 ``destroy`` calls; its trees print as
 ``h1("Title"), text("Some text."), ul[item[text("a")]]``.

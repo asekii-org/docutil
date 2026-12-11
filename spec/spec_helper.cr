@@ -100,8 +100,12 @@ class MarkdownTree < DocUtil::Markdown::Builder(Node)
 end
 
 alias Rst = DocUtil::RestructuredText
+alias Man = DocUtil::Man
+alias Adoc = DocUtil::AsciiDoc
 
-class RstTree < Rst::Builder(Node)
+# The blocks every `DocUtil::BlockBuilder` makes, shared by the builders
+# of reStructuredText, man pages and AsciiDoc.
+module BlockTree
   getter destroyed = 0
 
   def add(parent : Node, child : Node) : Nil
@@ -124,11 +128,6 @@ class RstTree < Rst::Builder(Node)
     Node.new("text", spans.join(&.text)).tap(&.spans = spans)
   end
 
-  def text(node : Node, spans : Array(DocUtil::Span)) : Nil
-    node.text = spans.join(&.text)
-    node.spans = spans
-  end
-
   def rule : Node
     Node.new("rule")
   end
@@ -146,24 +145,48 @@ class RstTree < Rst::Builder(Node)
   end
 
   def list(items : Array(Node), tight : Bool, ordered : Bool, start : Int32,
-           enumerator : Rst::Enumerator, delimiter : Rst::Delimiter) : Node
+           enumerator : DocUtil::Enumerator, delimiter : DocUtil::Delimiter) : Node
     kind = ordered ? "ol:#{start}:#{enumerator}:#{delimiter}" : "ul"
     Node.new(kind, tight ? "" : "loose", items)
-  end
-
-  def fields(entries : Array({Node, Array(Node)}), kind : Rst::FieldKind) : Node
-    Node.new(kind.to_s.downcase, "", entries.map { |(name, body)| Node.new("field", name.text, body) })
   end
 
   def definitions(entries : Array({Node, Array(Node)})) : Node
     Node.new("definitions", "", entries.map { |(term, body)| Node.new("term", term.text, body) })
   end
 
-  def table(columns : Int32, header : Bool, rows : Array(Array(Rst::Cell(Node)))) : Node
+  def table(columns : Int32, header : Bool, rows : Array(Array(DocUtil::Cell(Node)))) : Node
     rows = rows.map do |r|
-      Node.new("row", "", r.map { |c| Node.new("cell:#{c.colspan}x#{c.rowspan}", "", [c.node]) })
+      Node.new("row", "", r.map do |c|
+        align = c.align.start? ? "" : ":#{c.align}"
+        Node.new("cell:#{c.colspan}x#{c.rowspan}#{align}", "", [c.node])
+      end)
     end
     Node.new("table:#{columns}#{header ? ":header" : ""}", "", rows)
+  end
+
+  def meta(entries : Array({String, String})) : Node?
+    Node.new("meta", entries.join(';') { |(k, v)| "#{k}=#{v}" })
+  end
+
+  def admonition(kind : String, children : Array(Node)) : Node
+    Node.new("admonition:#{kind}", "", children)
+  end
+
+  def titled(spans : Array(DocUtil::Span), node : Node) : Node
+    Node.new("titled", spans.join(&.text), [node])
+  end
+end
+
+class RstTree < Rst::Builder(Node)
+  include BlockTree
+
+  def text(node : Node, spans : Array(DocUtil::Span)) : Nil
+    node.text = spans.join(&.text)
+    node.spans = spans
+  end
+
+  def fields(entries : Array({Node, Array(Node)}), kind : Rst::FieldKind) : Node
+    Node.new(kind.to_s.downcase, "", entries.map { |(name, body)| Node.new("field", name.text, body) })
   end
 
   def directive(d : Rst::Directive(Node)) : Node?
@@ -177,7 +200,28 @@ class RstTree < Rst::Builder(Node)
     when "csv-table"  then d.csv_table
     when "contents"   then nil
     when "boom"       then raise "boom"
-    else                   d.raw
+    else                   super
+    end
+  end
+end
+
+class ManTree < Man::Builder(Node)
+  include BlockTree
+
+  def macro(m : Man::Macro) : Node?
+    Node.new("macro:#{m.name}", m.arguments.join(' ')) if m.name == "XX"
+  end
+end
+
+class AsciiDocTree < Adoc::Builder(Node)
+  include BlockTree
+
+  def block(b : Adoc::Block(Node)) : Node?
+    case b.name
+    when "sidebar" then Node.new("sidebar", "", b.nodes)
+    when "image"   then Node.new("image", b.target)
+    when "toc"     then nil
+    else                super
     end
   end
 end
@@ -193,6 +237,20 @@ end
 def rst(src : String, dir : String? = nil) : Node
   root = Node.new("root")
   Rst::Parser.new(RstTree.new, root, dir: dir).feed(src)
+  root
+end
+
+# Returns *src* parsed as a man page, whole.
+def man(src : String, dir : String? = nil) : Node
+  root = Node.new("root")
+  Man::Parser.new(ManTree.new, root, dir: dir).feed(src)
+  root
+end
+
+# Returns *src* parsed as AsciiDoc, whole.
+def adoc(src : String, dir : String? = nil) : Node
+  root = Node.new("root")
+  Adoc::Parser.new(AsciiDocTree.new, root, dir: dir).feed(src)
   root
 end
 

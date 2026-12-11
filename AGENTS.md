@@ -1,11 +1,14 @@
 # docutil for agents
 
-- `require "docutil"`: `DocUtil::Markdown::Parser(N)` and
-  `DocUtil::RestructuredText::Parser(N)`, both `DocUtil::Stream(N)`
+- `require "docutil"`: `DocUtil::Markdown::Parser(N)`,
+  `DocUtil::RestructuredText::Parser(N)`, `DocUtil::Man::Parser(N)` (man
+  and mdoc, detected by `.Dd`) and `DocUtil::AsciiDoc::Parser(N)`, all
+  `DocUtil::Stream(N)`
   (`#feed(chunk)`), building nodes of any type `N` through a builder.
 - Construct: `Markdown::Parser.new(builder, root)`;
   `RestructuredText::Parser.new(builder, root, dir = nil)` or with a block
-  `{ dir }` read at each relative path.
+  `{ dir }` read at each relative path; `Man::Parser` and
+  `AsciiDoc::Parser` the same (`.so`, `include::`).
 - Streaming: the partial last line is parsed, then taken back on the next
   `feed` (`Builder#remove` then `#destroy` on its nodes; changes such as
   `append`/`truncate` and `tight` are undone through the builder too).
@@ -17,21 +20,33 @@
   `text(node, spans)`, `list(ordered, start)`, `item(tight)`,
   `tight(list, items, tight)`, `table(aligns)`, `add_row(table, cells)`,
   `rows`, `truncate_rows`. Blocks are added to parents by the parser.
-- `RestructuredText::Builder(N)` returns whole blocks: `heading(level,
-  spans)` (1 = outermost), `text(spans)`, `text(node, spans)` (late
-  substitutions), `rule`, `code(text, language)` (`""` literal,
-  `"python"` doctest, `"rst"` shown as written), `column(children, gap)`,
-  `quote(children, attribution?)`, `list(items, tight, ordered, start,
-  enumerator, delimiter)`, `fields(entries, kind)` (`FieldKind` `Field`,
-  `Option`, `Footnote`), `definitions(entries)`, `table(columns, header,
-  rows)` (`Cell(N)` with `colspan`, `rowspan`), `directive(d) : N?`.
+- `BlockBuilder(N)` returns whole blocks: `heading(level, spans)` (1 =
+  outermost), `text(spans)`, `rule`, `code(text, language)` (`""` none),
+  `column(children, gap)`, `quote(children, attribution?)`, `list(items,
+  tight, ordered, start, enumerator, delimiter)` (`DocUtil::Enumerator`,
+  `DocUtil::Delimiter`), `definitions(entries)`, `table(columns, header,
+  rows)` (`DocUtil::Cell(N)` with `colspan`, `rowspan`, `align`);
+  defaults `meta(entries) : N?` (nil), `admonition(kind, children)`,
+  `titled(spans, node)`.
+- `RestructuredText::Builder(N) < BlockBuilder(N)`: `text(node, spans)`
+  (late substitutions), `fields(entries, kind)` (`FieldKind` `Field`,
+  `Option`, `Footnote`), `directive(d) : N?` (default: admonitions, else
+  `d.raw`); code languages `"python"` doctest, `"rst"` shown as written.
+- `Man::Builder(N) < BlockBuilder(N)`: `macro(m : Man::Macro) : N?`
+  (`name`, `arguments`) for unknown macros, nil by default.
+- `AsciiDoc::Builder(N) < BlockBuilder(N)`: `block(b : AsciiDoc::Block(N))
+  : N?` for block macros and styled blocks (`name`, `target`,
+  `attributes`, `id`, `roles`, `content`, `source`, `nodes`, `parse`,
+  `text`, `path`, `raw`); code language `"asciidoc"` shown as written.
 - `Directive(N)`: `name` (lowercase), `arguments`, `options`, `content`,
   `body`, `source`, `builder`, `nodes`, `parse`, `text`, `path`, `raw`,
   `quote`, `list_table`, `csv_table`.
 - Inline: `Span(text, marks)`, `Mark` flags `Bold Italic Struck Code Link
-  Note`, `Align` `Start Center End`.
+  Note Highlight Super Sub`, `Align` `Start Center End`;
+  `Man::Inline.spans(raw, strings)`, `AsciiDoc::Inline.spans(raw,
+  attributes)`.
 - Example builders: `spec/spec_helper.cr`. Run `crystal spec`.
 - Guides in `guides/`: `builders.rst`, `markdown.rst`,
-  `restructured_text.rst`, `parsers.rst` (subclassing `Stream(N)`:
+  `restructured_text.rst`, `man.rst`, `asciidoc.rst`, `parsers.rst` (subclassing `Stream(N)`:
   `line`/`save`/`restore`, undo through `add`/`swap`/`log` while
   `live?`, `sync` once per feed).
