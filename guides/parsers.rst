@@ -83,7 +83,10 @@ that fits the language.
   line. ``sync`` parses every line since the last settled block, removes
   the nodes it showed last time and shows the new ones. When it reads
   complete lines, it keeps every block but the last, which a later line
-  may still change, and drops their lines. ``save`` and ``restore`` do
+  may still change, and drops their lines; while the last block is one
+  line, it keeps the block before it open too, since the line after can
+  make that line the next item of its list (reStructuredText definition
+  and option lists). ``save`` and ``restore`` do
   nothing; ``line`` logs the line it kept. Fits languages where a later
   line changes what an earlier one was: reStructuredText's underlines,
   table borders and indentation. A feed costs the size of the unsettled
@@ -200,4 +203,6 @@ Two tests catch most streaming bugs:
   taken back are not in the tree.
 
 The specs of each language in ``spec/`` do both
-for every construct in a sample document.
+for every construct in a sample document. Give each list in the sample
+two items or more, apart by a blank line: a list of one item hides a
+list that splits where the tail settles.

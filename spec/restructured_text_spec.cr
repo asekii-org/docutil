@@ -102,6 +102,17 @@ describe DocUtil::RestructuredText::Parser do
     [1, 2, 5, 64].each { |step| streamed(SAMPLE, step).to_s.should eq whole }
   end
 
+  it "keeps a list open whose next item the line after its first decides" do
+    src = "term a\n   one\n\nterm b\n   two\n\n-a\n    first\n\n-b\n    second\n\n1. x\n   y\n\nAfter.\n"
+    whole = rst(src).to_s
+    rst(src).children.map(&.kind).should eq ["definitions", "option", "ol:1:Arabic:Period", "text"]
+    [1, 3].each { |step| streamed(src, step).to_s.should eq whole }
+    root = Node.new("root")
+    parser = Rst::Parser.new(RstTree.new, root)
+    src.each_line(chomp: false) { |l| parser.feed(l) }
+    root.to_s.should eq whole
+  end
+
   it "builds a partial line, and takes it back as the line goes on" do
     root = Node.new("root")
     tree = RstTree.new

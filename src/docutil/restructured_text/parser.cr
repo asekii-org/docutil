@@ -18,7 +18,10 @@ module DocUtil::RestructuredText
     # stay, their lines are dropped, and the state after them (section
     # adornments, substitutions, footnote counters, a pending literal block)
     # carries on. Nothing is committed while the partial last line is
-    # parsed, so taking it back only drops the line.
+    # parsed, so taking it back only drops the line. Whether a line starts
+    # a block of its own or the next item of the list before it (a
+    # definition or option list) can depend on the line after it, so while
+    # the last block is one line the block before it stays in the tail too.
 
     private ADORNMENT = /^([!-\/:-@\[-`{-~])\1{2,}\s*$/
     private UNDERLINE = /^([!-\/:-@\[-`{-~])\1*\s*$/
@@ -56,9 +59,11 @@ module DocUtil::RestructuredText
       end
     end
 
-    # A top-level block: its nodes, the index of the line after it, the
-    # state after it and its texts that show substitutions.
-    private record Element(T), nodes : Array(T), last : Int32, state : State, texts : Array({T, String})
+    # A top-level block: its nodes, the indexes of its first line and of
+    # the line after it, the state after it and its texts that show
+    # substitutions.
+    private record Element(T), nodes : Array(T), first : Int32, last : Int32, state : State,
+      texts : Array({T, String})
 
     @lines = [] of String
     @state = State.new
@@ -196,11 +201,13 @@ module DocUtil::RestructuredText
         end
         mark = @made.size
         blocks = [] of N
+        first = i
         i = block(@lines, i, blocks)
-        elements << Element(N).new(blocks, i, @cur.copy, @made[mark..])
+        elements << Element(N).new(blocks, first, i, @cur.copy, @made[mark..])
       end
       resolve
       keep = live? ? 0 : Math.max(elements.size - 1, 0)
+      keep -= 1 if keep > 0 && elements.last.first + 1 >= @lines.size
       @shown.each do |n|
         @rst.remove(@root, n)
         @rst.destroy(n)
@@ -438,6 +445,14 @@ module DocUtil::RestructuredText
       (n = ls[i + 1]?) ? !n.blank? && indent(n) > 0 : false
     end
 
+    # Returns true when line *i* starts an item of a bullet, enumerated,
+    # field or option list, which `#block` tries before a definition list.
+    private def list_item?(ls : Array(String), i : Int32) : Bool
+      line = ls[i]
+      return true if BULLET.matches?(line) || FIELD.matches?(line) || option(ls, i)
+      (m = ENUM.match(line)) ? m[1]?.nil? || m[3] == ")" : false
+    end
+
     private def definitions(ls : Array(String), i : Int32, into : Array(N)) : Int32
       entries = [] of {N, Array(N)}
       loop do
@@ -445,7 +460,7 @@ module DocUtil::RestructuredText
         entries << {text(ls[i].strip), nodes(body)}
         i = j
         k = skip(ls, i)
-        break unless k < ls.size && definition?(ls, k) && !BULLET.matches?(ls[k]) && !FIELD.matches?(ls[k])
+        break unless k < ls.size && definition?(ls, k) && !list_item?(ls, k)
         i = k
       end
       into << @rst.definitions(entries)
