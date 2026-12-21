@@ -177,7 +177,7 @@ module DocUtil::Man
 
     private def tbl_cell(c : TblCell) : Cell(N)
       spans = Inline.spans(c.text)
-      spans = spans.map { |s| Span.new(s.text, s.marks | Mark::Bold) } if c.bold
+      spans = spans.map { |s| Span.new(s.text, s.marks | Mark::Bold, s.target) } if c.bold
       Cell(N).new(@man.text(tidy(spans)), c.colspan, c.rowspan, c.align)
     end
   end

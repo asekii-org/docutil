@@ -17,8 +17,11 @@ module DocUtil
     Super
     # Subscript.
     Sub
+    # An image, its text the description; images are links too.
+    Image
   end
 
-  # A piece of text in one set of marks.
-  record Span, text : String, marks : Mark = Mark::None
+  # A piece of text in one set of marks, and the destination of the link
+  # or image it shows, when the markup gives one.
+  record Span, text : String, marks : Mark = Mark::None, target : String? = nil
 end

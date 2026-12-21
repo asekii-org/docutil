@@ -275,8 +275,8 @@ module DocUtil::Man
       out = [] of Span
       spans.each do |s|
         next if s.text.empty?
-        if (last = out.last?) && last.marks == s.marks
-          out[-1] = Span.new(last.text + s.text, s.marks)
+        if (last = out.last?) && last.marks == s.marks && last.target == s.target
+          out[-1] = Span.new(last.text + s.text, s.marks, s.target)
         else
           out << s
         end
@@ -284,12 +284,12 @@ module DocUtil::Man
       while f = out.first?
         t = f.text.lstrip(" \n\t")
         break if t == f.text
-        t.empty? ? out.shift : (out[0] = Span.new(t, f.marks))
+        t.empty? ? out.shift : (out[0] = Span.new(t, f.marks, f.target))
       end
       while l = out.last?
         t = l.text.rstrip(" \n\t")
         break if t == l.text
-        t.empty? ? out.pop : (out[-1] = Span.new(t, l.marks))
+        t.empty? ? out.pop : (out[-1] = Span.new(t, l.marks, l.target))
       end
       out
     end
@@ -301,7 +301,7 @@ module DocUtil::Man
 
     # Returns *raw*, roff text, as spans with *mark* added.
     private def marked(raw : String, mark : Mark) : Array(Span)
-      Inline.spans(raw).map { |s| Span.new(s.text, s.marks | mark) }
+      Inline.spans(raw).map { |s| Span.new(s.text, s.marks | mark, s.target) }
     end
 
     # Adds the text line *tok* to *para*; returns false when it is blank.

@@ -1,13 +1,15 @@
 module DocUtil::Markdown
   # Turns the inline Markdown of a paragraph, heading or table cell into
   # marked spans: emphasis, strong emphasis, strikethrough, code spans,
-  # links, images, autolinks, escapes, entities and line breaks.
+  # links, images, autolinks, escapes, entities and line breaks. Links and
+  # images keep their destinations as span targets.
   module Inline
     private BOLD   = Mark::Bold.value.to_i
     private ITALIC = Mark::Italic.value.to_i
     private STRUCK = Mark::Struck.value.to_i
     private CODE   = Mark::Code.value.to_i
     private LINK   = Mark::Link.value.to_i
+    private IMAGE  = Mark::Image.value.to_i
 
     private ENTITIES = {
       "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", "apos" => "'",
@@ -19,8 +21,9 @@ module DocUtil::Markdown
     private class Piece
       property text : String
       property flags : Int32
+      getter target : String?
 
-      def initialize(@text : String, @flags : Int32)
+      def initialize(@text : String, @flags : Int32, @target : String? = nil)
       end
     end
 
@@ -39,26 +42,28 @@ module DocUtil::Markdown
     # Returns the spans of *raw*.
     def self.spans(raw : String) : Array(Span)
       pieces = [] of Piece
-      scan(raw.rstrip, 0, pieces)
+      scan(raw.rstrip, 0, pieces, nil)
       spans = [] of Span
       io = String::Builder.new
       flags = 0
+      target = nil
       pieces.each do |p|
         next if p.text.empty?
-        if p.flags != flags
-          spans << Span.new(io.to_s, Mark.new(flags.to_u16)) if io.bytesize > 0
+        if p.flags != flags || p.target != target
+          spans << Span.new(io.to_s, Mark.new(flags.to_u16), target) if io.bytesize > 0
           io = String::Builder.new
           flags = p.flags
+          target = p.target
         end
         io << p.text
       end
-      spans << Span.new(io.to_s, Mark.new(flags.to_u16)) if io.bytesize > 0
+      spans << Span.new(io.to_s, Mark.new(flags.to_u16), target) if io.bytesize > 0
       spans
     end
 
     # Splits *s* into *pieces*, each with *flags* and those of the spans
-    # around it.
-    private def self.scan(s : String, flags : Int32, pieces : Array(Piece)) : Nil
+    # around it, and *target*, the destination of the link around it.
+    private def self.scan(s : String, flags : Int32, pieces : Array(Piece), target : String?) : Nil
       delims = [] of Delim
       io = String::Builder.new
       n = s.bytesize
@@ -81,10 +86,10 @@ module DocUtil::Markdown
         when '`'
           run = run(s, i, '`')
           if stop = code_end(s, i + run, run)
-            io = flush(io, flags, pieces)
+            io = flush(io, flags, pieces, target)
             code = s.byte_slice(i + run, stop - i - run).tr("\n", " ")
             code = code[1...-1] if code.size > 1 && code.starts_with?(' ') && code.ends_with?(' ') && !code.blank?
-            pieces << Piece.new(code, flags | CODE)
+            pieces << Piece.new(code, flags | CODE, target)
             i = stop + run
           else
             io << s.byte_slice(i, run)
@@ -101,15 +106,16 @@ module DocUtil::Markdown
             open = left && (!right || punct?(before))
             close = right && (!left || punct?(after))
           end
-          io = flush(io, flags, pieces)
+          io = flush(io, flags, pieces, target)
           delims << Delim.new(pieces.size, c, run, open, close) if (open || close) && (c != '~' || run <= 2)
-          pieces << Piece.new(s.byte_slice(i, run), flags)
+          pieces << Piece.new(s.byte_slice(i, run), flags, target)
           i += run
         when '!', '['
           o = c == '!' ? i + 1 : i
           if at(s, o) == '[' && (link = link(s, o))
-            io = flush(io, flags, pieces)
-            scan(s.byte_slice(o + 1, link[0] - o - 1), flags | LINK, pieces)
+            io = flush(io, flags, pieces, target)
+            mark = c == '!' ? LINK | IMAGE : LINK
+            scan(s.byte_slice(o + 1, link[0] - o - 1), flags | mark, pieces, destination(s.byte_slice(link[0] + 2, link[1] - link[0] - 3)))
             i = link[1]
           else
             io << c
@@ -117,8 +123,9 @@ module DocUtil::Markdown
           end
         when '<'
           if stop = autolink(s, i)
-            io = flush(io, flags, pieces)
-            pieces << Piece.new(s.byte_slice(i + 1, stop - i - 1), flags | LINK)
+            io = flush(io, flags, pieces, target)
+            body = s.byte_slice(i + 1, stop - i - 1)
+            pieces << Piece.new(body, flags | LINK, body.includes?(':') ? body : "mailto:#{body}")
             i = stop + 1
           else
             io << c
@@ -149,7 +156,7 @@ module DocUtil::Markdown
           i = j
         end
       end
-      flush(io, flags, pieces)
+      flush(io, flags, pieces, target)
       emphasis(delims, pieces)
     end
 
@@ -203,9 +210,9 @@ module DocUtil::Markdown
     end
 
     # Ends the text in *io* as a piece; returns a new builder.
-    private def self.flush(io : String::Builder, flags : Int32, pieces : Array(Piece)) : String::Builder
+    private def self.flush(io : String::Builder, flags : Int32, pieces : Array(Piece), target : String?) : String::Builder
       return io if io.bytesize == 0
-      pieces << Piece.new(io.to_s, flags)
+      pieces << Piece.new(io.to_s, flags, target)
       String::Builder.new
     end
 
@@ -282,6 +289,34 @@ module DocUtil::Markdown
           depth -= 1
         end
         j += 1
+      end
+    end
+
+    # Returns the destination of a link from *inner*, the text between its
+    # parentheses: `<...>` or the text up to a space, without its title,
+    # backslash escapes and entities.
+    private def self.destination(inner : String) : String
+      inner = inner.strip
+      raw = if inner.starts_with?('<') && (close = inner.index('>'))
+              inner[1...close]
+            else
+              inner.split(/\s/, 2).first? || ""
+            end
+      String.build do |io|
+        i = 0
+        while i < raw.bytesize
+          c = at(raw, i)
+          if c == '\\' && (d = at(raw, i + 1)).ascii? && punct?(d) && d != '\0'
+            io << d
+            i += 2
+          elsif c == '&' && (e = entity(raw, i))
+            io << e[0]
+            i = e[1]
+          else
+            io.write_byte(raw.byte_at(i))
+            i += 1
+          end
+        end
       end
     end
 

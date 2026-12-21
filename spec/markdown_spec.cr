@@ -80,7 +80,7 @@ describe DocUtil::Markdown::Parser do
 end
 
 describe DocUtil::Markdown::Inline do
-  it "marks emphasis, strikethrough, code and links, and drops link targets" do
+  it "marks emphasis, strikethrough, code and links" do
     marks(DocUtil::Markdown::Inline.spans("a **b** *c* ~~d~~ `e` [f](u)")).should eq [
       {"a ", DocUtil::Mark::None}, {"b", DocUtil::Mark::Bold}, {" ", DocUtil::Mark::None},
       {"c", DocUtil::Mark::Italic}, {" ", DocUtil::Mark::None}, {"d", DocUtil::Mark::Struck},
@@ -99,5 +99,20 @@ describe DocUtil::Markdown::Inline do
     DocUtil::Markdown::Inline.spans("\\*x\\* &amp; &#65; &bogus;").join(&.text).should eq "*x* & A &bogus;"
     marks(DocUtil::Markdown::Inline.spans("<https://a.b>")).should eq [{"https://a.b", DocUtil::Mark::Link}]
     DocUtil::Markdown::Inline.spans("one  \ntwo\nthree").join(&.text).should eq "one\ntwo three"
+  end
+
+  it "keeps the destinations of links, images and autolinks as targets" do
+    spans = DocUtil::Markdown::Inline.spans(%([a *b*](<u v> "t") ![i](p\\(q\\)) [c](x&amp;y) <me@x.org> <https://a.b>))
+    spans.map { |s| {s.text, s.marks, s.target} }.should eq [
+      {"a ", DocUtil::Mark::Link, "u v"}, {"b", DocUtil::Mark::Link | DocUtil::Mark::Italic, "u v"},
+      {" ", DocUtil::Mark::None, nil}, {"i", DocUtil::Mark::Link | DocUtil::Mark::Image, "p(q)"}, {" ", DocUtil::Mark::None, nil},
+      {"c", DocUtil::Mark::Link, "x&y"}, {" ", DocUtil::Mark::None, nil},
+      {"me@x.org", DocUtil::Mark::Link, "mailto:me@x.org"}, {" ", DocUtil::Mark::None, nil},
+      {"https://a.b", DocUtil::Mark::Link, "https://a.b"},
+    ]
+  end
+
+  it "splits neighbouring links to different targets" do
+    DocUtil::Markdown::Inline.spans("[a](x)[b](y)").map(&.target).should eq ["x", "y"]
   end
 end

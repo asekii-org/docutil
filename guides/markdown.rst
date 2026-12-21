@@ -23,8 +23,9 @@ What it reads
 - GFM tables: a header row, a delimiter row (``:--``, ``:-:``, ``--:``
   give the alignment) and body rows.
 - Inline: emphasis, strong emphasis, ``~~strikethrough~~``, code spans,
-  links and images (their text), autolinks, backslash escapes, entities,
-  hard breaks.
+  links and images (their text, marked ``Link``, images also ``Image``, with the
+  destination as the span's ``target``), autolinks (``mailto:`` added to
+  an email address), backslash escapes, entities, hard breaks.
 
 HTML blocks, link reference definitions and footnotes are not read; their
 lines show as paragraphs.

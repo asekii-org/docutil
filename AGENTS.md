@@ -41,8 +41,9 @@
 - `Directive(N)`: `name` (lowercase), `arguments`, `options`, `content`,
   `body`, `source`, `builder`, `nodes`, `parse`, `text`, `path`, `raw`,
   `quote`, `list_table`, `csv_table`.
-- Inline: `Span(text, marks)`, `Mark` flags `Bold Italic Struck Code Link
-  Note Highlight Super Sub`, `Align` `Start Center End`;
+- Inline: `Span(text, marks, target)` (`target` the destination of a
+  Markdown link, image or autolink, else nil; images are `Link | Image`), `Mark` flags `Bold Italic
+  Struck Code Link Note Highlight Super Sub Image`, `Align` `Start Center End`;
   `Man::Inline.spans(raw, strings)`, `AsciiDoc::Inline.spans(raw,
   attributes)`.
 - Example builders: `spec/spec_helper.cr`. Run `crystal spec`.
