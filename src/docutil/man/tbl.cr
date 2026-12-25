@@ -1,5 +1,5 @@
 module DocUtil::Man
-  class Parser(N) < Stream(N)
+  class Parser(N) < BlockStream(N)
     # tbl(7) tables, `.TS` to `.TE`. The header is the first row when a
     # rule line follows it or when its format makes every column bold.
 
@@ -65,7 +65,7 @@ module DocUtil::Man
       return nil if rows.empty?
       header ||= rows.size > 1 && (f = row_formats.first?) && !f.empty? && f.all? { |c| c.bold || c.key.in?('s', '^') } || false
       width = Math.max(formats.max_of?(&.size) || 0, rows.max_of { |r| r.sum(&.colspan) })
-      @man.table(width, header, rows.map { |r| r.map { |c| tbl_cell(c) } })
+      @builder.table(width, header, rows.map { |r| r.map { |c| tbl_cell(c) } })
     end
 
     # Returns the format lines from the token after `.TS` options or
@@ -178,7 +178,7 @@ module DocUtil::Man
     private def tbl_cell(c : TblCell) : Cell(N)
       spans = Inline.spans(c.text)
       spans = spans.map { |s| Span.new(s.text, s.marks | Mark::Bold, s.target) } if c.bold
-      Cell(N).new(@man.text(tidy(spans)), c.colspan, c.rowspan, c.align)
+      Cell(N).new(@builder.text(tidy(spans)), c.colspan, c.rowspan, c.align)
     end
   end
 end

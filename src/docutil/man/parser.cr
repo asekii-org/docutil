@@ -15,7 +15,7 @@ module DocUtil::Man
   # Nodes made for the text after the last line break are replaced when
   # more text arrives: the builder's `Builder#remove` and
   # `Builder#destroy` take them back.
-  class Parser(N) < Stream(N)
+  class Parser(N) < BlockStream(N)
     # The lines since the last top-level block that is certainly complete
     # (the tail) are read anew at each sync: the roff layer (`Roff`) turns
     # them into tokens, and the page layer reads blocks from the tokens.
@@ -70,9 +70,9 @@ module DocUtil::Man
       end
     end
 
-    # A top-level block: its node, the line after it, whether parsing may
+    # A top-level block: its only node, the line after it, whether parsing may
     # resume there, and the roff and page state after it.
-    private record Element(T), node : T, last : Int32, point : Bool, roff : RoffState, state : State
+    private record Element(T), nodes : {T}, last : Int32, point : Bool, roff : RoffState, state : State
 
     # The text of a paragraph as it grows: spans, then roff text not yet
     # read into spans.
@@ -139,68 +139,25 @@ module DocUtil::Man
       Indent
     end
 
-    @lines = [] of String
     @roff = RoffState.new
     @state = State.new
     @cur = State.new
     @toks = [] of Token
     @t = 0
-    @shown = [] of N
 
-    # Parses into *root*, a node of *builder*; files read with `.so` are
-    # relative to the directory *dir* returns when one is read (nil: the
-    # current directory).
-    def initialize(builder @man : Builder(N), @root : N, &@dir : -> String?)
-      super(@man)
-    end
-
-    # Parses into *root*, a node of *builder*; files read with `.so` are
-    # relative to *dir* (nil: the current directory).
-    def initialize(builder : Builder(N), root : N, dir : String? = nil)
-      initialize(builder, root) { dir }
-    end
-
-    # Returns the directory files read with `.so` are relative to; nil:
-    # the current directory.
-    def dir : String?
-      @dir.call
-    end
-
-    # Returns the builder making the nodes.
-    def builder : Builder(N)
-      @man
-    end
-
-    # Returns the only node of *nodes*, else a column of them, *gap* blank
-    # rows apart.
+    # Returns an empty text when there are no *nodes*, else as `BlockStream`.
     protected def group(nodes : Array(N), gap : Int32 = 1) : N
-      return nodes.first if nodes.size == 1
-      return @man.text([] of Span) if nodes.empty?
-      @man.column(nodes, gap)
+      nodes.empty? ? @builder.text([] of Span) : super
     end
 
     # Returns *raw*, roff text, as text.
     protected def text(raw : String) : N
-      @man.text(tidy(Inline.spans(raw)))
+      @builder.text(tidy(Inline.spans(raw)))
     end
 
     # Returns the file *uri* names, relative to `#dir`.
     protected def path(uri : String) : String
       File.expand_path(uri, dir || Dir.current)
-    end
-
-    protected def line(text : String) : Nil
-      @lines << text
-      log do
-        @lines.pop
-        nil
-      end
-    end
-
-    protected def save : Nil
-    end
-
-    protected def restore : Nil
     end
 
     protected def sync : Nil
@@ -210,7 +167,7 @@ module DocUtil::Man
       elements = [] of Element(N)
       while node = block(NONE)
         tok = @toks[@t - 1]
-        elements << Element(N).new(node, tok.last, tok.point?, tok.state, @cur.copy)
+        elements << Element(N).new({node}, tok.last, tok.point?, tok.state, @cur.copy)
       end
       keep = 0
       unless live?
@@ -220,18 +177,7 @@ module DocUtil::Man
           break
         end
       end
-      @shown.each do |n|
-        @man.remove(@root, n)
-        @man.destroy(n)
-      end
-      @shown.clear
-      elements.each_with_index do |e, n|
-        @man.add(@root, e.node)
-        @shown << e.node if n >= keep
-      end
-      return if keep == 0
-      done = elements[keep - 1]
-      @lines = @lines[done.last..]
+      return unless done = commit(elements, keep)
       @roff = done.roff
       @state = done.state
     end
@@ -266,7 +212,7 @@ module DocUtil::Man
     # Returns the text of *para*, nil when it shows nothing.
     private def node(para : Para) : N?
       spans = tidy(para.spans)
-      spans.empty? ? nil : @man.text(spans)
+      spans.empty? ? nil : @builder.text(spans)
     end
 
     # Returns *spans* with neighbours of the same marks joined, without
@@ -323,7 +269,7 @@ module DocUtil::Man
       end
       return nil if lines.empty?
       n = lines.reject(&.blank?).min_of { |l| l.size - l.lstrip(' ').size }
-      @man.code(lines.join('\n') { |l| l.blank? ? "" : l[n..].rstrip }, "")
+      @builder.code(lines.join('\n') { |l| l.blank? ? "" : l[n..].rstrip }, "")
     end
 
     private def man_blocks(stops : Set(String)) : Array(N)
@@ -464,7 +410,7 @@ module DocUtil::Man
       case name
       when "TH"
         entries = TH_KEYS.zip?(tok.args).compact_map { |(k, v)| v && !(t = plain(v).strip).empty? ? {k, t} : nil }
-        @man.meta(entries)
+        @builder.meta(entries)
       when "SH", "SS", "Sh"
         raw = tok.args.join(' ')
         if raw.empty? && (n = peek)
@@ -476,17 +422,17 @@ module DocUtil::Man
             raw = font(n) || ""
           end
         end
-        @man.heading(name == "SH" ? 1 : 2, tidy(Inline.spans(raw)))
+        @builder.heading(name == "SH" ? 1 : 2, tidy(Inline.spans(raw)))
       when "TP", "TQ", "IP" then entries(tok)
       when "RS"
         children = man_blocks(QUOTE_STOPS)
         take if peek.try(&.name) == "RE"
-        children.empty? ? nil : @man.quote(children, nil)
+        children.empty? ? nil : @builder.quote(children, nil)
       when "nf", "EX", "Vb" then no_fill
       when "TS"             then tbl
       when "RE", "fi", "EE", "Ve", "TE", "Sp"
       else
-        @man.macro(Macro.new(name, tok.args))
+        @builder.macro(Macro.new(name, tok.args))
       end
     end
 
@@ -514,9 +460,9 @@ module DocUtil::Man
       case kind
       in .indent?
         children = items.flat_map(&.[1])
-        children.empty? ? nil : @man.quote(children, nil)
+        children.empty? ? nil : @builder.quote(children, nil)
       in .terms?
-        @man.definitions(items.map do |(tags, body)|
+        @builder.definitions(items.map do |(tags, body)|
           terms = tags.map { |t| text(t) }
           {terms.size == 1 ? terms.first : group(terms, 0), body}
         end)
@@ -525,7 +471,7 @@ module DocUtil::Man
         m = NUMBER.match(plain(first.args[0]? || "").strip)
         start = m.try(&.[1].to_i?) || 1
         delimiter = m && m[2] == ")" ? Delimiter::Paren : Delimiter::Period
-        @man.list(items.map { |(_, body)| group(body) }, tight, kind.numbers?, start, Enumerator::Arabic, delimiter)
+        @builder.list(items.map { |(_, body)| group(body) }, tight, kind.numbers?, start, Enumerator::Arabic, delimiter)
       end
     end
 

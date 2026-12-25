@@ -1,6 +1,6 @@
 module DocUtil
   # Parses markup fed in chunks into the nodes of a `Builder`: the base of
-  # `Markdown::Parser` and `RestructuredText::Parser`.
+  # `Markdown::Parser` and `BlockStream`.
   abstract class Stream(N)
     # A subclass implements `#line` and keeps its open blocks in
     # `#save`/`#restore`. Text after the last line break is parsed as if it

@@ -167,10 +167,7 @@ module DocUtil::Man
 
     private def request(line : String, src : Source, depth : Int32, at : Int32?) : Nil
       rest = line[1..].lstrip(" \t")
-      n = 0
-      while n < rest.size && !rest[n].whitespace? && rest[n] != '\\'
-        n += 1
-      end
+      n = DocUtil.scan(rest, 0) { |c| !c.whitespace? && c != '\\' }
       name = rest[0, n]
       args = rest[n..].lstrip(" \t")
       return if name.empty?
@@ -246,10 +243,7 @@ module DocUtil::Man
     # Returns the result of the condition at the start of *s* and the
     # index after it.
     private def test(s : String) : {Bool, Int32}
-      i = 0
-      while s[i]?.try(&.whitespace?)
-        i += 1
-      end
+      i = DocUtil.scan(s, 0, &.whitespace?)
       negate = false
       while s[i]? == '!'
         negate = !negate
@@ -266,14 +260,8 @@ module DocUtil::Man
         i += 1
       when 'd', 'r', 'm', 'c', 'F', 'S'
         if (n = s[i + 1]?) && n.whitespace?
-          j = i + 1
-          while s[j]?.try(&.whitespace?)
-            j += 1
-          end
-          k = j
-          while (ch = s[k]?) && !ch.whitespace?
-            k += 1
-          end
+          j = DocUtil.scan(s, i + 1, &.whitespace?)
+          k = DocUtil.scan(s, j) { |ch| !ch.whitespace? }
           w = s[j...k]
           ok = case c
                when 'd' then @state.strings.has_key?(w) || @state.macros.includes?(w)
@@ -342,16 +330,10 @@ module DocUtil::Man
         i += 1 if s[i]? == ')'
         return {sign * v, i}
       end
-      j = i
-      while s[j]?.try(&.ascii_number?)
-        j += 1
-      end
+      j = DocUtil.scan(s, i, &.ascii_number?)
       v = s[i...j].to_i? || 0
       if s[j]? == '.'
-        j += 1
-        while s[j]?.try(&.ascii_number?)
-          j += 1
-        end
+        j = DocUtil.scan(s, j + 1, &.ascii_number?)
       end
       j += 1 if (u = s[j]?) && u.in?('i', 'c', 'P', 'p', 'm', 'n', 'v', 'M', 'u', 's', 'z', 'f')
       {sign * v, j}
@@ -381,10 +363,7 @@ module DocUtil::Man
     end
 
     private def define(args : String, append : Bool) : Nil
-      n = 0
-      while n < args.size && !args[n].whitespace?
-        n += 1
-      end
+      n = DocUtil.scan(args, 0) { |c| !c.whitespace? }
       return if n == 0
       name = args[0, n]
       value = args[n..].lstrip(" \t")

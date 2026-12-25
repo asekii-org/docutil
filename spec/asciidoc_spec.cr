@@ -345,6 +345,15 @@ describe DocUtil::AsciiDoc::Parser do
     blocks("<.> first\n<.> second").should eq [%(ol:1:Arabic:Period[text("first"), text("second")])]
   end
 
+  it "splits table cells after non-ASCII text" do
+    adoc("|===\n|é |b\n|===\n").children.join.should eq(
+      %(table:2[row[cell:1x1[text("é")], cell:1x1[text("b")]]]))
+    adoc("|===\n|ééé |漢\\|字\n|===\n").children.join.should eq(
+      %(table:2[row[cell:1x1[text("ééé")], cell:1x1[text("漢|字")]]]))
+    adoc("[separator=¦]\n|===\n¦é ¦b\\¦c\n|===\n").children.join.should eq(
+      %(table:2[row[cell:1x1[text("é")], cell:1x1[text("b¦c")]]]))
+  end
+
   it "reads tables: formats, column specs, cell specs and styles" do
     blocks(<<-'ADOC').should eq [
       [format=csv, options=header]

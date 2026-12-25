@@ -11,7 +11,7 @@ module DocUtil::RestructuredText
   # Nodes made for the text after the last line break are replaced when
   # more text arrives: the builder's `Builder#remove` and
   # `Builder#destroy` take them back.
-  class Parser(N) < Stream(N)
+  class Parser(N) < BlockStream(N)
     # The lines since the last top-level block that is certainly complete
     # (the tail) are parsed anew at each sync and their nodes replaced; the
     # blocks before the last one in the tail are committed: their nodes
@@ -65,38 +65,12 @@ module DocUtil::RestructuredText
     private record Element(T), nodes : Array(T), first : Int32, last : Int32, state : State,
       texts : Array({T, String})
 
-    @lines = [] of String
     @state = State.new
     @cur = State.new
-    @shown = [] of N
     @pending = [] of {N, String}
     @made = [] of {N, String}
     @subs_shown = {} of String => String
     @loose = false
-
-    # Parses into *root*, a node of *builder*; relative paths in directives
-    # start from the directory *dir* returns when a directive needs it (nil:
-    # the current directory).
-    def initialize(builder @rst : Builder(N), @root : N, &@dir : -> String?)
-      super(@rst)
-    end
-
-    # Parses into *root*, a node of *builder*; relative paths in directives
-    # start from *dir* (nil: the current directory).
-    def initialize(builder : Builder(N), root : N, dir : String? = nil)
-      initialize(builder, root) { dir }
-    end
-
-    # Returns the directory relative paths in directives start from; nil:
-    # the current directory.
-    def dir : String?
-      @dir.call
-    end
-
-    # Returns the builder making the nodes.
-    def builder : Builder(N)
-      @rst
-    end
 
     # Returns *lines* parsed as blocks.
     protected def nodes(lines : Array(String)) : Array(N)
@@ -115,15 +89,9 @@ module DocUtil::RestructuredText
       blocks
     end
 
-    # Returns the only node of *nodes*, else a column of them.
-    protected def group(nodes : Array(N)) : N
-      return nodes.first if nodes.size == 1
-      @rst.column(nodes, 1)
-    end
-
     # Returns *raw*, inline reStructuredText, as text.
     protected def text(raw : String) : N
-      t = @rst.text(Inline.spans(raw, @cur.subs))
+      t = @builder.text(Inline.spans(raw, @cur.subs))
       @made << {t, raw} if raw.includes?('|')
       t
     end
@@ -143,7 +111,7 @@ module DocUtil::RestructuredText
         lines = lines[0...start]
       end
       children = nodes(lines)
-      @rst.quote(children, attribution.try { |a| text("— #{a}") })
+      @builder.quote(children, attribution.try { |a| text("— #{a}") })
     end
 
     # Returns the table of a `list-table` directive *d*: a bullet list of
@@ -176,17 +144,7 @@ module DocUtil::RestructuredText
     end
 
     protected def line(text : String) : Nil
-      @lines << (text.includes?('\t') ? expand(text) : text)
-      log do
-        @lines.pop
-        nil
-      end
-    end
-
-    protected def save : Nil
-    end
-
-    protected def restore : Nil
+      push(text.includes?('\t') ? expand(text) : text)
     end
 
     protected def sync : Nil
@@ -208,20 +166,7 @@ module DocUtil::RestructuredText
       resolve
       keep = live? ? 0 : Math.max(elements.size - 1, 0)
       keep -= 1 if keep > 0 && elements.last.first + 1 >= @lines.size
-      @shown.each do |n|
-        @rst.remove(@root, n)
-        @rst.destroy(n)
-      end
-      @shown.clear
-      elements.each_with_index do |e, n|
-        e.nodes.each do |node|
-          @rst.add(@root, node)
-          @shown << node if n >= keep
-        end
-      end
-      return if keep == 0
-      done = elements[keep - 1]
-      @lines = @lines[done.last..]
+      return unless done = commit(elements, keep)
       @state = done.state
       elements.first(keep).each { |e| @pending.concat(e.texts) }
     end
@@ -231,10 +176,10 @@ module DocUtil::RestructuredText
     private def resolve : Nil
       subs = @cur.subs
       return if subs.empty? && @subs_shown.empty?
-      @made.each { |(t, raw)| @rst.text(t, Inline.spans(raw, subs)) }
+      @made.each { |(t, raw)| @builder.text(t, Inline.spans(raw, subs)) }
       return if subs == @subs_shown
       @subs_shown = subs.dup
-      @pending.each { |(t, raw)| @rst.text(t, Inline.spans(raw, subs)) }
+      @pending.each { |(t, raw)| @builder.text(t, Inline.spans(raw, subs)) }
     end
 
     # Parses the block at line *i*, not blank, into *into*; returns the
@@ -256,7 +201,7 @@ module DocUtil::RestructuredText
           return i + 3
         end
         if line.rstrip.size >= 4 && (i + 1 >= ls.size || ls[i + 1].blank?)
-          into << @rst.rule
+          into << @builder.rule
           return i + 1
         end
       end
@@ -288,15 +233,12 @@ module DocUtil::RestructuredText
     private def literal(ls : Array(String), i : Int32, into : Array(N)) : Int32
       if indent(ls[i]) > 0
         body, j = indented(ls, i)
-        into << @rst.code(body.join('\n'), "")
+        into << @builder.code(body.join('\n'), "")
         return j
       end
       c = ls[i][0]
-      j = i
-      while j < ls.size && ls[j][0]? == c
-        j += 1
-      end
-      into << @rst.code(ls[i...j].join('\n'), "")
+      j = DocUtil.scan(ls, i) { |l| l[0]? == c }
+      into << @builder.code(ls[i...j].join('\n'), "")
       j
     end
 
@@ -305,16 +247,13 @@ module DocUtil::RestructuredText
         @cur.adornments << key
         @cur.adornments.size - 1
       end
-      h = @rst.heading(level + 1, Inline.spans(raw, @cur.subs))
+      h = @builder.heading(level + 1, Inline.spans(raw, @cur.subs))
       @made << {h, raw} if raw.includes?('|')
       into << h
     end
 
     private def paragraph(ls : Array(String), i : Int32, into : Array(N)) : Int32
-      j = i + 1
-      while j < ls.size && !ls[j].blank? && indent(ls[j]) == 0
-        j += 1
-      end
+      j = DocUtil.scan(ls, i + 1) { |l| !l.blank? && indent(l) == 0 }
       raw = ls[i...j].map(&.strip).join(' ')
       if raw.ends_with?("::")
         @cur.literal = true
@@ -348,9 +287,9 @@ module DocUtil::RestructuredText
       loose = @loose
       nodes = items.map do |lines|
         blocks = nodes(lines)
-        blocks.size == 1 ? blocks.first : @rst.column(blocks, loose ? 1 : 0)
+        blocks.size == 1 ? blocks.first : @builder.column(blocks, loose ? 1 : 0)
       end
-      @rst.list(nodes, !loose, ordered, start, enumerator, delimiter)
+      @builder.list(nodes, !loose, ordered, start, enumerator, delimiter)
     end
 
     # Returns the enumerator and first number of the enumerated list
@@ -393,7 +332,7 @@ module DocUtil::RestructuredText
         name = FIELD.match(marker).not_nil![1]
         {text(name), nodes(lines)}
       end
-      into << @rst.fields(entries, FieldKind::Field)
+      into << @builder.fields(entries, FieldKind::Field)
       j
     end
 
@@ -410,8 +349,8 @@ module DocUtil::RestructuredText
 
     private def options(ls : Array(String), i : Int32, into : Array(N)) : Int32
       list, j = items(ls, i) { |k| option(ls, k) }
-      entries = list.map { |(marker, lines)| {@rst.text([Span.new(marker.strip)]), nodes(lines)} }
-      into << @rst.fields(entries, FieldKind::Option)
+      entries = list.map { |(marker, lines)| {@builder.text([Span.new(marker.strip)]), nodes(lines)} }
+      into << @builder.fields(entries, FieldKind::Option)
       j
     end
 
@@ -463,16 +402,13 @@ module DocUtil::RestructuredText
         break unless k < ls.size && definition?(ls, k) && !list_item?(ls, k)
         i = k
       end
-      into << @rst.definitions(entries)
+      into << @builder.definitions(entries)
       i
     end
 
     private def doctest(ls : Array(String), i : Int32, into : Array(N)) : Int32
-      j = i
-      while j < ls.size && !ls[j].blank?
-        j += 1
-      end
-      into << @rst.code(ls[i...j].join('\n'), "python")
+      j = DocUtil.scan(ls, i) { |l| !l.blank? }
+      into << @builder.code(ls[i...j].join('\n'), "python")
       j
     end
 
@@ -488,7 +424,7 @@ module DocUtil::RestructuredText
         end
         lines << text(rest)
       end
-      into << @rst.column(lines, 0)
+      into << @builder.column(lines, 0)
       j
     end
 
@@ -509,14 +445,14 @@ module DocUtil::RestructuredText
       loop do
         m = NOTE_DEF.match(ls[i]).not_nil!
         body, j = indented(ls, i + 1)
-        name = @rst.text([Span.new("[#{label(m[1])}]")])
+        name = @builder.text([Span.new("[#{label(m[1])}]")])
         entries << {name, nodes([m[2]? || ""] + body)}
         i = j
         k = skip(ls, i)
         break unless k < ls.size && NOTE_DEF.matches?(ls[k])
         i = k
       end
-      into << @rst.fields(entries, FieldKind::Footnote)
+      into << @builder.fields(entries, FieldKind::Footnote)
       i
     end
 
@@ -576,7 +512,7 @@ module DocUtil::RestructuredText
       body = (arguments.empty? ? [] of String : [arguments]) + (options.empty? ? lines : content)
       d = Directive(N).new(self, name, arguments.strip, options, content, body, source)
       node = begin
-        @rst.directive(d)
+        @builder.directive(d)
       rescue
         raw(source)
       end
@@ -585,7 +521,7 @@ module DocUtil::RestructuredText
 
     # Returns the lines of a directive shown as written.
     protected def raw(source : Array(String)) : N
-      @rst.code(source.join('\n'), "rst")
+      @builder.code(source.join('\n'), "rst")
     end
 
     private def simple_table(ls : Array(String), i : Int32, into : Array(N)) : Int32
@@ -635,15 +571,12 @@ module DocUtil::RestructuredText
         end
         merged
       end
-      into << @rst.table(starts.size, header > 0, table)
+      into << @builder.table(starts.size, header > 0, table)
       j
     end
 
     private def grid_table(ls : Array(String), i : Int32, into : Array(N)) : Int32
-      j = i
-      while j < ls.size && (ls[j].starts_with?('+') || ls[j].starts_with?('|'))
-        j += 1
-      end
+      j = DocUtil.scan(ls, i) { |l| l.starts_with?('+') || l.starts_with?('|') }
       width = ls[i...j].max_of(&.rstrip.size)
       g = ls[i...j].map { |l| l.rstrip.ljust(width).chars }
       xs = (0...width).select { |x| g.any? { |r| r[x] == '+' } }
@@ -679,13 +612,13 @@ module DocUtil::RestructuredText
         end
         table << cells unless cells.empty?
       end
-      into << @rst.table(cols, head > 0, table)
+      into << @builder.table(cols, head > 0, table)
       j
     end
 
     private def table(rows : Array(Array(N)), header : Int32) : N
       cells = rows.map { |r| r.map { |n| Cell(N).new(n) } }
-      @rst.table(rows.max_of?(&.size) || 1, header > 0, cells)
+      @builder.table(rows.max_of?(&.size) || 1, header > 0, cells)
     end
 
     # Returns the rows of CSV *data* with the separator *sep*; spaces
@@ -752,10 +685,7 @@ module DocUtil::RestructuredText
     end
 
     private def skip(ls : Array(String), i : Int32) : Int32
-      while i < ls.size && ls[i].blank?
-        i += 1
-      end
-      i
+      DocUtil.scan(ls, i, &.blank?)
     end
 
     private def indent(line : String) : Int32

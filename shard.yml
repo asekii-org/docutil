@@ -1,5 +1,5 @@
 name: docutil
-version: 0.3.0
+version: 0.3.1
 
 description: |
   Streaming Markdown, reStructuredText, man page and AsciiDoc parsers that build the nodes of any tree.

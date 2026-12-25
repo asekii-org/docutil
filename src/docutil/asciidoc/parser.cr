@@ -11,7 +11,7 @@ module DocUtil::AsciiDoc
   # Nodes made for the text after the last line break are replaced when
   # more text arrives: the builder's `Builder#remove` and
   # `Builder#destroy` take them back.
-  class Parser(N) < Stream(N)
+  class Parser(N) < BlockStream(N)
     # Preprocessor directives (includes and conditionals) are applied as
     # lines arrive. The lines since the last top-level block that is
     # certainly complete (the tail) are parsed anew at each sync and their
@@ -161,40 +161,14 @@ module DocUtil::AsciiDoc
     # state after it.
     private record Element(T), nodes : Array(T), last : Int32, state : State
 
-    @lines = [] of String
     @state = State.new
     @cur = State.new
-    @shown = [] of N
     @conds = [] of Bool
     @pre = {} of String => String
     @saved = {[] of Bool, {} of String => String}
     @depth = 0
     @list = 0
     @ancestors = [] of String
-
-    # Parses into *root*, a node of *builder*; relative paths in includes
-    # and blocks start from the directory *dir* returns when one is read
-    # (nil: the current directory).
-    def initialize(builder @adoc : Builder(N), @root : N, &@dir : -> String?)
-      super(@adoc)
-    end
-
-    # Parses into *root*, a node of *builder*; relative paths in includes
-    # and blocks start from *dir* (nil: the current directory).
-    def initialize(builder : Builder(N), root : N, dir : String? = nil)
-      initialize(builder, root) { dir }
-    end
-
-    # Returns the directory relative paths start from; nil: the current
-    # directory.
-    def dir : String?
-      @dir.call
-    end
-
-    # Returns the builder making the nodes.
-    def builder : Builder(N)
-      @adoc
-    end
 
     # Returns *lines* parsed as blocks.
     protected def nodes(lines : Array(String)) : Array(N)
@@ -220,15 +194,9 @@ module DocUtil::AsciiDoc
       blocks
     end
 
-    # Returns the only node of *nodes*, else a column of them.
-    protected def group(nodes : Array(N)) : N
-      return nodes.first if nodes.size == 1
-      @adoc.column(nodes, 1)
-    end
-
     # Returns *raw*, inline AsciiDoc, as text.
     protected def text(raw : String) : N
-      @adoc.text(spans(raw))
+      @builder.text(spans(raw))
     end
 
     # Returns the file *uri* names, relative to `#dir`.
@@ -238,7 +206,7 @@ module DocUtil::AsciiDoc
 
     # Returns the lines of a block shown as written.
     protected def raw(source : Array(String)) : N
-      @adoc.code(source.join('\n'), "asciidoc")
+      @builder.code(source.join('\n'), "asciidoc")
     end
 
     protected def line(text : String) : Nil
@@ -267,20 +235,7 @@ module DocUtil::AsciiDoc
         elements << Element(N).new(blocks, i, @cur.copy)
       end
       keep = live? ? 0 : Math.max(elements.size - 2, 0)
-      @shown.each do |n|
-        @adoc.remove(@root, n)
-        @adoc.destroy(n)
-      end
-      @shown.clear
-      elements.each_with_index do |e, n|
-        e.nodes.each do |node|
-          @adoc.add(@root, node)
-          @shown << node if n >= keep
-        end
-      end
-      return if keep == 0
-      done = elements[keep - 1]
-      @lines = @lines[done.last..]
+      return unless done = commit(elements, keep)
       @state = done.state
     end
 
@@ -314,14 +269,6 @@ module DocUtil::AsciiDoc
         assign(@pre, m)
       end
       push(text)
-    end
-
-    private def push(text : String) : Nil
-      @lines << text
-      log do
-        @lines.pop
-        nil
-      end
     end
 
     private def skipping? : Bool
@@ -527,7 +474,7 @@ module DocUtil::AsciiDoc
         level = m[1].size + (@cur.attributes["leveloffset"]?.try(&.to_i?) || 0)
         return header(ls, i, m[2], into) if level == 1 && @depth == 0 && !@cur.started?
         @cur.started = true if @depth == 0
-        into << @adoc.heading(level.clamp(1, 6), spans(m[2]))
+        into << @builder.heading(level.clamp(1, 6), spans(m[2]))
         return i + 1
       end
       @cur.started = true if @depth == 0
@@ -548,7 +495,7 @@ module DocUtil::AsciiDoc
         return i + 1
       end
       if BREAK.matches?(line)
-        emit(into, @adoc.rule, meta)
+        emit(into, @builder.rule, meta)
         return i + 1
       end
       if mk = marker(line)
@@ -563,19 +510,13 @@ module DocUtil::AsciiDoc
         return j
       end
       if line.starts_with?('>') && (line.size == 1 || line[1] == ' ')
-        j = i
-        while j < ls.size && ls[j].starts_with?('>')
-          j += 1
-        end
+        j = DocUtil.scan(ls, i, &.starts_with?('>'))
         children = nodes(ls[i...j].map { |l| l.lchop('>').lchop(' ') })
-        emit(into, @adoc.quote(children, nil), meta)
+        emit(into, @builder.quote(children, nil), meta)
         return j
       end
       if line[0].whitespace?
-        j = i
-        while j < ls.size && !ls[j].empty? && !(@list > 0 && (ls[j] == "+" || marker(ls[j])))
-          j += 1
-        end
+        j = DocUtil.scan(ls, i) { |l| !l.empty? && !(@list > 0 && (l == "+" || marker(l))) }
         lines = dedent(ls[i...j])
         node = styled(Context::Literal, meta.style, meta, lines, ls[src...j])
         emit(into, node, meta)
@@ -594,7 +535,7 @@ module DocUtil::AsciiDoc
       @cur.started = true
       attrs = @cur.attributes
       attrs["doctitle"] = Inline.substitute(title, attrs)
-      into << @adoc.heading(1, spans(title))
+      into << @builder.heading(1, spans(title))
       j = i + 1
       phase = 0
       while j < ls.size && !ls[j].empty?
@@ -628,7 +569,7 @@ module DocUtil::AsciiDoc
         n += 1
       end
       REVISION.each { |name| attrs[name]?.try { |v| entries << {name, v} } }
-      if !entries.empty? && (node = @adoc.meta(entries))
+      if !entries.empty? && (node = @builder.meta(entries))
         into << node
       end
       j
@@ -712,10 +653,7 @@ module DocUtil::AsciiDoc
     # closed.
     private def delimited(ls : Array(String), i : Int32, open : String) : Int32
       close = closing(open)
-      j = i + 1
-      while j < ls.size && ls[j] != close
-        j += 1
-      end
+      j = DocUtil.scan(ls, i + 1) { |l| l != close }
       Math.min(j + 1, ls.size)
     end
 
@@ -730,7 +668,7 @@ module DocUtil::AsciiDoc
     private def styled(ctx : Context, style : String?, meta : Meta, lines : Array(String),
                        source : Array(String), open : String = "") : N?
       if style && ADMONITIONS.includes?(style.upcase) && ctx.in?(Context::Example, Context::Open, Context::Paragraph)
-        return @adoc.admonition(style.downcase, ctx.paragraph? ? [paragraph(lines, meta)] : nodes(lines))
+        return @builder.admonition(style.downcase, ctx.paragraph? ? [paragraph(lines, meta)] : nodes(lines))
       end
       kind = style if style && STYLES.includes?(style)
       kind ||= case ctx
@@ -751,14 +689,14 @@ module DocUtil::AsciiDoc
         language = open.lchop("```").split(',').first.strip if ctx.fenced?
         language = meta.attributes["2"]? || meta.attributes["language"]? if language.nil? || language.empty?
         language ||= @cur.attributes["source-language"]?
-        @adoc.code(lines.join('\n'), language || "")
+        @builder.code(lines.join('\n'), language || "")
       when "listing", "literal"
-        @adoc.code(lines.join('\n'), "")
+        @builder.code(lines.join('\n'), "")
       when "quote"
         children = ctx.paragraph? || ctx.literal? ? [paragraph(lines, meta)] : nodes(lines)
-        @adoc.quote(children, attribution(meta))
+        @builder.quote(children, attribution(meta))
       when "verse"
-        @adoc.quote([text(lines.join(" +\n"))], attribution(meta))
+        @builder.quote([text(lines.join(" +\n"))], attribution(meta))
       when "comment"
         nil
       when "normal"
@@ -786,7 +724,7 @@ module DocUtil::AsciiDoc
     private def hook(name : String, target : String, meta : Meta, content : Array(String), source : Array(String)) : N?
       b = Block(N).new(self, name, target, meta.attributes, meta.id, meta.roles, content, source)
       begin
-        @adoc.block(b)
+        @builder.block(b)
       rescue
         raw(source)
       end
@@ -808,7 +746,7 @@ module DocUtil::AsciiDoc
     # Adds *node*, if any, to *into*, in the title of *meta* if it has one.
     private def emit(into : Array(N), node : N?, meta : Meta) : Nil
       return unless node
-      into << ((title = meta.title) ? @adoc.titled(spans(title), node) : node)
+      into << ((title = meta.title) ? @builder.titled(spans(title), node) : node)
     end
 
     # Returns the index of the line after the paragraph at *i*.
@@ -874,12 +812,9 @@ module DocUtil::AsciiDoc
         if first.kind.description?
           entries << {text(mk.mark), blocks}
         else
-          items << (blocks.size == 1 ? blocks.first : (blocks.empty? ? @adoc.text([] of Span) : @adoc.column(blocks, 1)))
+          items << (blocks.size == 1 ? blocks.first : (blocks.empty? ? @builder.text([] of Span) : @builder.column(blocks, 1)))
         end
-        k = j
-        while k < ls.size && ls[k].empty?
-          k += 1
-        end
+        k = DocUtil.scan(ls, j, &.empty?)
         j = k if k < ls.size && (n = marker(ls[k])) && n.key == first.key && n.kind == first.kind
       end
       @ancestors.pop
@@ -890,11 +825,11 @@ module DocUtil::AsciiDoc
     private def build(first : Marker, meta : Meta, items : Array(N), entries : Array({N, Array(N)}), tight : Bool) : N
       case first.kind
       in .description?
-        @adoc.definitions(entries)
+        @builder.definitions(entries)
       in .unordered?
-        @adoc.list(items, tight, false, 1, Enumerator::Arabic, Delimiter::Period)
+        @builder.list(items, tight, false, 1, Enumerator::Arabic, Delimiter::Period)
       in .callout?
-        @adoc.list(items, tight, true, 1, Enumerator::Arabic, Delimiter::Period)
+        @builder.list(items, tight, true, 1, Enumerator::Arabic, Delimiter::Period)
       in .ordered?
         mark = first.mark
         if mark.starts_with?('.')
@@ -905,7 +840,7 @@ module DocUtil::AsciiDoc
         numbering = ENUMERATORS[meta.style]? || numbering if meta.style
         start = meta.attributes["start"]?.try(&.to_i?) || start
         delimiter = mark.ends_with?(')') ? Delimiter::Paren : Delimiter::Period
-        @adoc.list(items, tight, true, start, numbering, delimiter)
+        @builder.list(items, tight, true, start, numbering, delimiter)
       end
     end
 
@@ -915,10 +850,7 @@ module DocUtil::AsciiDoc
       lines = mk.text.empty? ? [] of String : [mk.text]
       j = i + 1
       if lines.empty? && mk.kind.description?
-        k = j
-        while k < ls.size && ls[k].empty?
-          k += 1
-        end
+        k = DocUtil.scan(ls, j, &.empty?)
         j = k if k < ls.size && plain?(ls[k])
       end
       while j < ls.size && plain?(ls[j])
@@ -939,10 +871,7 @@ module DocUtil::AsciiDoc
               !@ancestors.includes?(n.key)
           j = block(ls, j, blocks)
         elsif l.empty?
-          k = j
-          while k < ls.size && ls[k].empty?
-            k += 1
-          end
+          k = DocUtil.scan(ls, j, &.empty?)
           break if k >= ls.size
           n = marker(ls[k])
           if n && !@ancestors.includes?(n.key)
@@ -952,7 +881,7 @@ module DocUtil::AsciiDoc
             while e < ls.size && !ls[e].empty? && (e == k || !marker(ls[e]))
               e += 1
             end
-            blocks << @adoc.code(dedent(ls[k...e]).join('\n'), "")
+            blocks << @builder.code(dedent(ls[k...e]).join('\n'), "")
             attached = true
             j = e
           else
@@ -982,7 +911,7 @@ module DocUtil::AsciiDoc
         else
           sp.unshift(Span.new(prefix))
         end
-        return @adoc.text(sp)
+        return @builder.text(sp)
       end
       text(raw)
     end
@@ -1015,7 +944,7 @@ module DocUtil::AsciiDoc
                end
              end
       count = rows.max_of? { |r| r.sum(&.colspan) } || 0 if count == 0
-      @adoc.table(count, header && !rows.empty?, rows)
+      @builder.table(count, header && !rows.empty?, rows)
     end
 
     # Returns the columns of the `cols` attribute *spec*.
@@ -1053,13 +982,13 @@ module DocUtil::AsciiDoc
       reader = Char::Reader.new(text)
       while reader.has_next?
         c = reader.current_char
-        if c == '\\' && text[reader.pos + 1..].starts_with?(sep)
+        if c == '\\' && at?(text, reader.pos + 1, sep)
           buf << sep
           sep.size.times { reader.next_char }
           reader.next_char
           next
         end
-        if text[reader.pos..].starts_with?(sep)
+        if at?(text, reader.pos, sep)
           b = buf.to_s
           nl = b.rindex('\n')
           tail = nl ? b[nl + 1..] : b
@@ -1082,6 +1011,11 @@ module DocUtil::AsciiDoc
       end
       cells << Written.new(spec, buf.to_s.strip, cell_line) if open
       cells
+    end
+
+    # Returns true if *sep* is at byte *pos* of *text*.
+    private def at?(text : String, pos : Int32, sep : String) : Bool
+      pos + sep.bytesize <= text.bytesize && text.to_slice[pos, sep.bytesize] == sep.to_slice
     end
 
     # Returns the number of columns the cells on the first line span.
@@ -1146,10 +1080,10 @@ module DocUtil::AsciiDoc
              elsif style == 'a'
                group(nodes(text.lines))
              elsif style == 'l'
-               @adoc.code(text, "")
+               @builder.code(text, "")
              else
                paras = text.split(/\n[ \t]*\n/).map(&.strip).reject(&.empty?)
-               paras.empty? ? @adoc.text([] of Span) : group(paras.map { |p| text(p) })
+               paras.empty? ? @builder.text([] of Span) : group(paras.map { |p| text(p) })
              end
       Cell(N).new(node, align: halign ? align(halign) : (col.try(&.align) || Align::Start))
     end

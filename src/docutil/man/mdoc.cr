@@ -1,5 +1,5 @@
 module DocUtil::Man
-  class Parser(N) < Stream(N)
+  class Parser(N) < BlockStream(N)
     # The mdoc(7) half of the parser: blocks, then the macros called
     # within a line.
 
@@ -542,16 +542,16 @@ module DocUtil::Man
       when "Dd", "Dt", "Os" then header(tok)
       when "Sh", "Ss"
         spans = tidy(phrase(tok.words))
-        @man.heading(name == "Sh" ? 1 : 2, spans)
+        @builder.heading(name == "Sh" ? 1 : 2, spans)
       when "Bl" then mdoc_list(tok)
       when "Rs"
         spans = tidy(reference)
-        spans.empty? ? nil : @man.text(spans)
+        spans.empty? ? nil : @builder.text(spans)
       when "Bd" then display(tok)
       when "D1"
-        @man.quote([@man.text(tidy(phrase(tok.words)))], nil)
+        @builder.quote([@builder.text(tidy(phrase(tok.words)))], nil)
       when "Dl"
-        @man.code(plain(tok.words.join(' ', &.text)), "")
+        @builder.code(plain(tok.words.join(' ', &.text)), "")
       when "Bf"
         @cur.font = BF_FONTS[tok.args.first? || ""]? || Mark::None
         nil
@@ -565,7 +565,7 @@ module DocUtil::Man
       when "TS" then tbl
       when "Pp", "Lp", "sp", "PP", "P", "LP", "El", "Ed", "It", "Bk", "Ek", "Re"
       else
-        @man.macro(Macro.new(name, tok.args))
+        @builder.macro(Macro.new(name, tok.args))
       end
     end
 
@@ -588,7 +588,7 @@ module DocUtil::Man
       {"date" => date, "title" => title, "section" => section, "arch" => arch, "os" => os}.each do |k, v|
         entries << {k, v} if v && !v.empty?
       end
-      @man.meta(entries)
+      @builder.meta(entries)
     end
 
     # Returns the list of a `.Bl` from *tok* to its `.El`, taken.
@@ -604,9 +604,9 @@ module DocUtil::Man
       end
       take if peek.try(&.name) == "El"
       if TAG_LISTS.includes?(type)
-        @man.definitions(items.map { |(head, body)| {@man.text(head), body} })
+        @builder.definitions(items.map { |(head, body)| {@builder.text(head), body} })
       else
-        @man.list(items.map { |(_, body)| group(body) }, tight, type == "-enum", 1, Enumerator::Arabic, Delimiter::Period)
+        @builder.list(items.map { |(_, body)| group(body) }, tight, type == "-enum", 1, Enumerator::Arabic, Delimiter::Period)
       end
     end
 
@@ -627,7 +627,7 @@ module DocUtil::Man
             end
           end
         end
-        rows << cells.map { |c| Cell(N).new(@man.text(tidy(phrase(c)))) }
+        rows << cells.map { |c| Cell(N).new(@builder.text(tidy(phrase(c)))) }
         mdoc_blocks(IT_STOPS).each { |b| rows.last << Cell(N).new(b) }
       end
       take if peek.try(&.name) == "El"
@@ -635,10 +635,10 @@ module DocUtil::Man
       width = rows.max_of(&.size)
       rows.each do |row|
         while row.size < width
-          row << Cell(N).new(@man.text([] of Span))
+          row << Cell(N).new(@builder.text([] of Span))
         end
       end
-      @man.table(width, false, rows)
+      @builder.table(width, false, rows)
     end
 
     # Returns the display of a `.Bd` from *tok* to its `.Ed`, taken.
@@ -661,7 +661,7 @@ module DocUtil::Man
       end
       children = mdoc_blocks(BD_STOPS)
       take if peek.try(&.name) == "Ed"
-      children.empty? ? nil : @man.quote(children, nil)
+      children.empty? ? nil : @builder.quote(children, nil)
     end
   end
 end
