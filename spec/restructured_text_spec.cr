@@ -150,6 +150,25 @@ describe DocUtil::RestructuredText::Parser do
     ]
   end
 
+  it "reads markup above a line of punctuation as that markup, not as a title" do
+    rst("- b\n----").children.map(&.to_s).should eq [%(ul[text("b")]), "rule"]
+    rst("| x\n----").children.map(&.to_s).should eq [%(column0[text("x")]), "rule"]
+    rst(":f: v\n-----").children.map(&.to_s).should eq [%(field[field("f")[text("v")]]), "rule"]
+    rst("1. x\n----").children.map(&.to_s).should eq [%(h1("1. x"))]
+  end
+
+  it "reads an enumerated item only where the next line fits one" do
+    rst("1. x\ntext").children.map(&.to_s).should eq [%(text("1. x text"))]
+    rst("a) x\nc) y").children.map(&.to_s).should eq [%{text("a) x c) y")}]
+    rst("1. x\n2. y\ntext").children.map(&.to_s).should eq [
+      %(ol:1:Arabic:Period[text("x")]), %(text("2. y text")),
+    ]
+    rst("1. x\n   more\n#. y").children.map(&.to_s).should eq [
+      %(ol:1:Arabic:Period[text("x more"), text("y")]),
+    ]
+    rst("iv. x\nv. y").children.map(&.to_s).should eq [%(ol:4:LowerRoman:Period[text("x"), text("y")])]
+  end
+
   it "makes a list loose when a blank line parts its items" do
     rst("- a\n- b\n").children.first.text.should eq ""
     rst("- a\n\n- b\n").children.first.text.should eq "loose"

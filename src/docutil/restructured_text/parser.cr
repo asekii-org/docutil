@@ -28,6 +28,7 @@ module DocUtil::RestructuredText
     private QUOTED    = /^[!-\/:-@\[-`{-~]/
     private SIMPLE    = /^=+(?: +=+)*\s*$/
     private GRID      = /^\+[-=+]+\+\s*$/
+    private GRID_TOP  = /^\+-[-+]+-\+\s*$/
     private BULLET    = /^([-*+•‣⁃])(?: +|$)/
     private ENUM      = /^(\()?(\d+|#|[ivxlcdm]+|[IVXLCDM]+|[a-zA-Z])([.)])(?: +|$)/
     private FIELD     = /^:((?:\\.|[^:\\])+):(?: +|$)/
@@ -39,6 +40,11 @@ module DocUtil::RestructuredText
     private ATTRIB    = /^(?:---?|—) ?(?=\S)/
     private UNICODE   = /^(?:0x|x|\\x|U\+|u|\\u|&#x)([0-9a-fA-F]+);?$/i
     private SYMBOLS   = {'*', '†', '‡', '§', '¶', '#', '♠', '♥', '♦', '♣'}
+
+    private ROMAN = {
+      {1000, "M"}, {900, "CM"}, {500, "D"}, {400, "CD"}, {100, "C"}, {90, "XC"}, {50, "L"}, {40, "XL"},
+      {10, "X"}, {9, "IX"}, {5, "V"}, {4, "IV"}, {1, "I"},
+    }
 
     # What carries from one top-level block to the next.
     private class State
@@ -213,29 +219,46 @@ module DocUtil::RestructuredText
           return tag(:rule, i + 1)
         end
       end
-      if (u = ls[i + 1]?) && (m = UNDERLINE.match(u)) && (c = m[1][0]) && !adornment(line) &&
+      if (u = ls[i + 1]?) && (m = UNDERLINE.match(u)) && (c = m[1][0]) && !adornment(line) && !marked?(ls, i) &&
          (u.rstrip.size >= line.strip.size || u.rstrip.size >= 4)
         heading(line.strip, c.to_s, into)
         return tag(:heading, i + 2)
       end
       return tag(:table, simple_table(ls, i, into)) if SIMPLE.matches?(line) && (n = ls[i + 1]?) && !n.blank?
       return grid_table(ls, i, into) if GRID.matches?(line)
-      return explicit(ls, i, into) if line.starts_with?("..") && (line.size == 2 || line[2] == ' ')
+      return explicit(ls, i, into) if explicit?(line)
       if line.starts_with?("__ ")
         return tag(:target, indented(ls, i + 1)[1])
       end
       if m = BULLET.match(line)
         return tag(:list, bullet_list(ls, i, into))
       end
-      if (m = ENUM.match(line)) && (m[1]?.nil? || m[3] == ")")
+      if m = enum_item(ls, i)
         return tag(:list, enumerated(ls, i, into, m))
       end
       return tag(:fields, fields(ls, i, into)) if FIELD.matches?(line)
       return tag(:options, options(ls, i, into)) if option(ls, i)
       return tag(:doctest, doctest(ls, i, into)) if line.starts_with?(">>>")
-      return tag(:line_block, line_block(ls, i, into)) if line.starts_with?('|') && (line.size == 1 || line[1] == ' ')
+      return tag(:line_block, line_block(ls, i, into)) if line_block?(line)
       return tag(:definitions, definitions(ls, i, into)) if definition?(ls, i)
       paragraph(ls, i, into)
+    end
+
+    private def explicit?(line : String) : Bool
+      line.starts_with?("..") && (line.size == 2 || line[2] == ' ')
+    end
+
+    private def line_block?(line : String) : Bool
+      line.starts_with?('|') && (line.size == 1 || line[1] == ' ')
+    end
+
+    # Returns whether the block at line *i* is known by its first line, so
+    # that a line of punctuation below does not make it a title.
+    private def marked?(ls : Array(String), i : Int32) : Bool
+      line = ls[i]
+      BULLET.matches?(line) || line_block?(line) || explicit?(line) || line.starts_with?("__ ") ||
+        line.starts_with?(">>>") || FIELD.matches?(line) || !!option(ls, i) || GRID_TOP.matches?(line) ||
+        (SIMPLE.matches?(line) && line.rstrip.includes?(' '))
     end
 
     private def literal(ls : Array(String), i : Int32, into : Array(N)) : Int32
@@ -283,11 +306,54 @@ module DocUtil::RestructuredText
       delim = m[3]
       enumerator, start = enumerator(m[2])
       list, j = items(ls, i) do |k|
-        (n = ENUM.match(ls[k])) && !n[1]?.nil? == paren && n[3] == delim ? n[0].size : nil
+        (n = enum_item(ls, k, enumerator)) && !n[1]?.nil? == paren && n[3] == delim ? n[0].size : nil
       end
       delimiter = paren ? Delimiter::Parens : delim == ")" ? Delimiter::Paren : Delimiter::Period
       into << list(list.map(&.[1]), true, start, enumerator, delimiter)
       j
+    end
+
+    # Returns the match of the marker at line *i* if the line starts an item
+    # of an enumerated list, numbered as *kind* if given. Text right below
+    # makes it a paragraph, unless that is the next item.
+    private def enum_item(ls : Array(String), i : Int32, kind : Enumerator? = nil) : Regex::MatchData?
+      return unless (m = ENUM.match(ls[i])) && (m[1]?.nil? || m[3] == ")")
+      return m if (below = ls[i + 1]?).nil? || below.blank? || indent(below) > 0
+      rest = below.lchop?(m[1]? || "") || return
+      return m if rest.starts_with?("##{m[3]} ")
+      return if m[2] == "#"
+      following = numeral(m[2], kind) || return
+      m if rest.starts_with?("#{following}#{m[3]} ")
+    end
+
+    # Returns the text of the number after *t*, read as *kind* if it can be.
+    private def numeral(t : String, kind : Enumerator?) : String?
+      own, n = enumerator(t)
+      if kind && t.size == 1 && t[0].ascii_letter?
+        if kind.lower_alpha? || kind.upper_alpha?
+          own, n = kind, t.downcase[0] - 'a' + 1
+        elsif (kind.lower_roman? || kind.upper_roman?) && t.downcase[0].in?('i', 'v', 'x', 'l', 'c', 'd', 'm')
+          own, n = kind, roman(t)
+        end
+      end
+      case own
+      in .arabic?      then n == Int32::MAX ? nil : (n + 1).to_s
+      in .lower_alpha? then n < 26 ? ('a' + n).to_s : nil
+      in .upper_alpha? then n < 26 ? ('A' + n).to_s : nil
+      in .lower_roman? then to_roman(n + 1).downcase
+      in .upper_roman? then to_roman(n + 1)
+      end
+    end
+
+    private def to_roman(n : Int32) : String
+      String.build do |io|
+        ROMAN.each do |value, digits|
+          while n >= value
+            io << digits
+            n -= value
+          end
+        end
+      end
     end
 
     private def list(items : Array(Array(String)), ordered : Bool, start : Int32, enumerator : Enumerator,
@@ -396,8 +462,7 @@ module DocUtil::RestructuredText
     # field or option list, which `#block` tries before a definition list.
     private def list_item?(ls : Array(String), i : Int32) : Bool
       line = ls[i]
-      return true if BULLET.matches?(line) || FIELD.matches?(line) || option(ls, i)
-      (m = ENUM.match(line)) ? m[1]?.nil? || m[3] == ")" : false
+      BULLET.matches?(line) || FIELD.matches?(line) || !!option(ls, i) || !!enum_item(ls, i)
     end
 
     private def definitions(ls : Array(String), i : Int32, into : Array(N)) : Int32

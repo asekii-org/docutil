@@ -24,7 +24,10 @@ What it reads
 - Attribute entries (``:name: value``, ``:name!:``, ``:!name:``, values
   continued with `` \``) and references (``{name}``), resolved with the
   values set before them. ``:leveloffset:`` shifts section levels.
-- Sections (``==`` to ``======``, or ``##`` to ``######``), block
+- Sections (``==`` to ``======``, or ``##`` to ``######``), titles
+  underlined with ``=``, ``-``, ``~``, ``^`` or ``+`` (a line as long as
+  the title, give or take one character), headings outside the sections
+  (``[discrete]`` or ``[float]`` above a title), block
   titles (``.Title``), block attribute lines (``[style, a, key=value]``,
   ``[#id.role%option]``) and block anchors (``[[id]]``).
 - Paragraphs, whose line breaks are spaces unless a line ends with

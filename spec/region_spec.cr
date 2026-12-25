@@ -235,6 +235,15 @@ describe DocUtil::BlockStream do
       regions(rst_parser, "+---+\ntext\n").should eq([{Kind::Paragraph, 0, 1}])
     end
 
+    it "does not depend on how titles, items and escaped directives are cut" do
+      ["- b\n----\n\n| x\n----\n\n1. x\ntext\n\n1. x\n2. y\ntext\n\niv. x\nv. y",
+       "1. x\n----\n\ntext"].each { |src| expect_steady(src) { rst_parser } }
+      ["Title\n=====\nAn Author\n\nOne\n---\ntext\n\n* a\n---\n\n\\include::x[]\n\ninclude::x[]",
+       "[discrete]\n= Title\n****\nx\n****\n\n[float]\nTwo\n~~~\ntext"].each do |src|
+        expect_steady(src) { adoc_parser }
+      end
+    end
+
     it "is empty without blocks" do
       regions(rst_parser, "\n\n").should be_empty
       regions(adoc_parser, "").should be_empty
