@@ -212,9 +212,10 @@ module DocUtil::RestructuredText
         while w > 0 && (c = text[w - 1]) && (c.alphanumeric? || (c.in?('-', '.', '+') && w > 1 && text[w - 2].alphanumeric?))
           w -= 1
         end
-        return false if w == text.size || (w > 0 && !OPENERS.includes?(text[w - 1]))
+        named = w < text.size && (w == 0 || OPENERS.includes?(text[w - 1]))
         @io = String::Builder.new
-        @io << text[0, w]
+        @io << (named ? text[0, w] : text)
+        return false unless named
         piece(text[w..], LINK)
         @i = k
         true

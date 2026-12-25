@@ -219,6 +219,13 @@ describe DocUtil::RestructuredText::Inline do
     Rst::Inline.spans("2*3*4 and *open").join(&.text).should eq "2*3*4 and *open"
   end
 
+  it "leaves an underscore with no name before it as text" do
+    marks(Rst::Inline.spans("foo _ bar")).should eq [{"foo _ bar", DocUtil::Mark::None}]
+    marks(Rst::Inline.spans("a _ b name_ c")).should eq [
+      {"a _ b ", DocUtil::Mark::None}, {"name", DocUtil::Mark::Link}, {" c", DocUtil::Mark::None},
+    ]
+  end
+
   it "reads escapes and substitutions" do
     Rst::Inline.spans("\\*x\\* |a|", {"a" => "A"}).join(&.text).should eq "*x* A"
   end

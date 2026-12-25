@@ -982,13 +982,13 @@ module DocUtil::AsciiDoc
       reader = Char::Reader.new(text)
       while reader.has_next?
         c = reader.current_char
-        if c == '\\' && text[reader.pos + 1..].starts_with?(sep)
+        if c == '\\' && at?(text, reader.pos + 1, sep)
           buf << sep
           sep.size.times { reader.next_char }
           reader.next_char
           next
         end
-        if text[reader.pos..].starts_with?(sep)
+        if at?(text, reader.pos, sep)
           b = buf.to_s
           nl = b.rindex('\n')
           tail = nl ? b[nl + 1..] : b
@@ -1011,6 +1011,11 @@ module DocUtil::AsciiDoc
       end
       cells << Written.new(spec, buf.to_s.strip, cell_line) if open
       cells
+    end
+
+    # Returns true if *sep* is at byte *pos* of *text*.
+    private def at?(text : String, pos : Int32, sep : String) : Bool
+      pos + sep.bytesize <= text.bytesize && text.to_slice[pos, sep.bytesize] == sep.to_slice
     end
 
     # Returns the number of columns the cells on the first line span.
