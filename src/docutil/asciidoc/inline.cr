@@ -124,30 +124,17 @@ module DocUtil::AsciiDoc
       cs = text.chars
       i = 0
       loop do
-        while cs[i]?.try(&.whitespace?)
-          i += 1
-        end
+        i = DocUtil.scan(cs, i, &.whitespace?)
         name = nil
-        j = i
-        while (c = cs[j]?) && (c.alphanumeric? || c == '_' || c == '-')
-          j += 1
-        end
-        k = j
-        while cs[k]?.try(&.whitespace?)
-          k += 1
-        end
+        j = DocUtil.scan(cs, i) { |c| c.alphanumeric? || c == '_' || c == '-' }
+        k = DocUtil.scan(cs, j, &.whitespace?)
         if j > i && cs[k]? == '='
           name = cs[i...j].join.downcase
-          i = k + 1
-          while cs[i]?.try(&.whitespace?)
-            i += 1
-          end
+          i = DocUtil.scan(cs, k + 1, &.whitespace?)
         end
         value, i = attr_value(cs, i)
         entries << {name, value}
-        while (c = cs[i]?) && c != ','
-          i += 1
-        end
+        i = DocUtil.scan(cs, i) { |c| c != ',' }
         break if i >= cs.size
         i += 1
       end
@@ -171,10 +158,7 @@ module DocUtil::AsciiDoc
         end
         return {io.to_s, j + 1} if cs[j]? == q
       end
-      j = i
-      while (c = cs[j]?) && c != ','
-        j += 1
-      end
+      j = DocUtil.scan(cs, i) { |c| c != ',' }
       {cs[i...j].join.strip, j}
     end
 
@@ -250,10 +234,7 @@ module DocUtil::AsciiDoc
       # Returns the name of the macro or URL scheme at *from*, if one is
       # there.
       private def macro_name(from : Int32) : String?
-        j = from
-        while (c = @cs[j]?) && (c.ascii_alphanumeric?)
-          j += 1
-        end
+        j = DocUtil.scan(@cs, from, &.ascii_alphanumeric?)
         return nil unless @cs[j]? == ':'
         name = @cs[from...j].join
         name if MACROS.includes?(name) || SCHEMES.any? { |s| at?(s, from) }
@@ -310,10 +291,7 @@ module DocUtil::AsciiDoc
 
       # Reads `[.role]` before a quote.
       private def role : Bool
-        j = @i + 1
-        while (c = @cs[j]?) && c != ']' && c != '[' && c != '\n'
-          j += 1
-        end
+        j = DocUtil.scan(@cs, @i + 1) { |c| c != ']' && c != '[' && c != '\n' }
         return false unless j > @i + 1 && @cs[j]? == ']'
         quote(j + 1, @cs[@i + 1...j].join)
       end
@@ -354,10 +332,7 @@ module DocUtil::AsciiDoc
       # Reads `{name}`: its value is read in place of the reference.
       private def attribute : Bool
         return false if @i < @plain
-        j = @i + 1
-        while (c = @cs[j]?) && (c.alphanumeric? || c == '_' || c == '-')
-          j += 1
-        end
+        j = DocUtil.scan(@cs, @i + 1) { |c| c.alphanumeric? || c == '_' || c == '-' }
         return false unless j > @i + 1 && @cs[j]? == '}'
         return false unless value = Inline.value(@cs[@i + 1...j].join, @attributes)
         @cs = @cs[0, @i] + value.chars + @cs[j + 1..]
@@ -419,10 +394,7 @@ module DocUtil::AsciiDoc
 
       # Reads `&name;`, `&#123;` and `&#x1F;`.
       private def entity : Bool
-        j = @i + 1
-        while (c = @cs[j]?) && (c.ascii_alphanumeric? || c == '#')
-          j += 1
-        end
+        j = DocUtil.scan(@cs, @i + 1) { |c| c.ascii_alphanumeric? || c == '#' }
         return false unless @cs[j]? == ';' && j > @i + 1
         name = @cs[@i + 1...j].join
         char = if name.starts_with?("#x") || name.starts_with?("#X")
@@ -453,10 +425,7 @@ module DocUtil::AsciiDoc
       private def url : Bool
         return false unless scheme = SCHEMES.find { |s| at?(s) }
         k = @i + scheme.size
-        j = k
-        while (c = @cs[j]?) && !c.whitespace? && !"[]<".includes?(c)
-          j += 1
-        end
+        j = DocUtil.scan(@cs, k) { |c| !c.whitespace? && !"[]<".includes?(c) }
         target = @cs[@i...j].join
         if @cs[j]? == '[' && (close = bracket(j))
           label = link_text(@cs[j + 1...close].join)
@@ -480,10 +449,7 @@ module DocUtil::AsciiDoc
       private def inline_macro : Bool
         return false unless (name = macro_name(@i)) && MACROS.includes?(name)
         k = @i + name.size + 1
-        j = k
-        while (c = @cs[j]?) && !c.whitespace? && c != '[' && c != ']'
-          j += 1
-        end
+        j = DocUtil.scan(@cs, k) { |c| !c.whitespace? && c != '[' && c != ']' }
         return false unless @cs[j]? == '[' && (close = bracket(j))
         target = @cs[k...j].join
         content = unescape(@cs[j + 1...close].join)

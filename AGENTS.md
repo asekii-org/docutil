@@ -13,6 +13,10 @@
   `feed` (`Builder#remove` then `#destroy` on its nodes; changes such as
   `append`/`truncate` and `tight` are undone through the builder too).
   Whole and chunked input give the same tree.
+- `BlockStream(N) < Stream(N)`: shared base of the reStructuredText, man
+  and AsciiDoc parsers; gives each its constructors, `builder` and `dir`
+  (`macro inherited`), the line buffer and `commit(elements, keep)` for
+  `sync`.
 - `DocUtil::Builder(N)`: `add(parent, child)`, `remove(parent, child)`,
   `destroy(node)` (no-op by default).
 - `Markdown::Builder(N)`: `code(language?)`, `append`, `bytesize`,

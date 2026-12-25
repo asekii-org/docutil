@@ -154,10 +154,7 @@ module DocUtil::RestructuredText
       # Returns the role name at *from*, written `:name:`, and the index
       # after it.
       private def role_name(from : Int32) : {String, Int32}?
-        j = from + 1
-        while (c = @cs[j]?) && (c.alphanumeric? || c.in?('-', '_', '.', '+'))
-          j += 1
-        end
+        j = DocUtil.scan(@cs, from + 1) { |c| c.alphanumeric? || c.in?('-', '_', '.', '+') }
         return nil unless j > from + 1 && @cs[j]? == ':'
         {@cs[from + 1...j].join.downcase, j + 1}
       end
@@ -198,10 +195,7 @@ module DocUtil::RestructuredText
 
       # Reads a footnote or citation reference, `[label]_`.
       private def note : Bool
-        j = @i + 1
-        while (c = @cs[j]?) && c != ']' && !c.whitespace?
-          j += 1
-        end
+        j = DocUtil.scan(@cs, @i + 1) { |c| c != ']' && !c.whitespace? }
         return false unless j > @i + 1 && @cs[j]? == ']' && at?("_", j + 1)
         label = @cs[@i + 1...j].join
         return false unless finish(j + 2)
@@ -230,10 +224,7 @@ module DocUtil::RestructuredText
       private def standalone : Bool
         return false unless @i == 0 || OPENERS.includes?(@cs[@i - 1])
         return false unless SCHEMES.any? { |s| at?(s) }
-        j = @i
-        while (c = @cs[j]?) && !c.whitespace? && c != '>'
-          j += 1
-        end
+        j = DocUtil.scan(@cs, @i) { |c| !c.whitespace? && c != '>' }
         while j > @i && ".,;:!?)'\"".includes?(@cs[j - 1])
           j -= 1
         end
