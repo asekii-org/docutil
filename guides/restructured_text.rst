@@ -24,7 +24,8 @@ What it reads
   paragraph starting with ``--`` or ``—``), line blocks.
 - Bullet and enumerated lists (arabic, letters, roman numerals, ``#``;
   ``1.``, ``1)`` and ``(1)``), definition lists, field lists, option
-  lists.
+  lists. An enumerated item with other text right below it, not
+  indented, is a paragraph.
 - Literal blocks (``::``), doctest blocks (``>>>``).
 - Grid tables, with cells spanning columns and rows, and simple tables.
 - Footnotes and citations (``.. [1]``, ``.. [#]``, ``.. [*]``,

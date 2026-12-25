@@ -285,7 +285,7 @@ describe DocUtil::AsciiDoc::Parser do
       blocks("include::a.adoc[leveloffset=+1]\n\n== Back", dir).first.should eq %(h3("Included"))
       blocks("include::a.adoc[leveloffset=+1]\n\n== Back", dir).last.should eq %(h2("Back"))
       blocks("include::missing.adoc[]", dir).should eq [%(code:asciidoc("include::missing.adoc[]"))]
-      blocks("\\include::a.adoc[]", dir).should eq [%(code:asciidoc("include::a.adoc[]"))]
+      blocks("\\include::a.adoc[]", dir).should eq [%(text("include::a.adoc[]"))]
       root = Node.new("root")
       parser = Adoc::Parser.new(AsciiDocTree.new, root) { dir }
       "include::c.adoc[]\n".each_char { |c| parser.feed(c.to_s) }
@@ -293,6 +293,52 @@ describe DocUtil::AsciiDoc::Parser do
     ensure
       FileUtils.rm_rf(dir)
     end
+  end
+
+  it "shows escaped directives as text" do
+    blocks("\\include::x[]").should eq [%(text("include::x[]"))]
+    blocks("a\n\\ifdef::x[]\nb").should eq [%(text("a ifdef::x[] b"))]
+    blocks("----\n\\include::x[]\n----").should eq [%(code:("include::x[]"))]
+    blocks("ifdef::nope[]\n\\include::x[]\nendif::[]\ntext").should eq [%(text("text"))]
+  end
+
+  it "reads underlined titles" do
+    blocks("Title\n=====\nAn Author\n\ntext").should eq [
+      %(h1("Title")), %(meta("author=An Author")), %(text("text")),
+    ]
+    blocks("One\n---\n\nTwo\n~~~~\n\nThree\n^^^^\n\nFour\n++++").should eq [
+      %(h2("One")), %(h3("Two")), %(h4("Three")), %(h5("Four")),
+    ]
+    blocks("* a\n---").should eq [%(h2("* a"))]
+  end
+
+  it "reads no title from an underline of another length or inside a paragraph" do
+    blocks("Title\n===").should eq [%(text("Title ==="))]
+    blocks("text\nTitle\n-----").first.should eq %(text("text Title"))
+  end
+
+  it "takes a discrete title for a heading, not for the document header" do
+    blocks("[discrete]\n= Title\n****\nx\n****").should eq [%(h1("Title")), %(sidebar[text("x")])]
+    blocks("[float]\nTitle\n=====\ntext").should eq [%(h1("Title")), %(text("text"))]
+    blocks("[#id]\n= Title\n:a: b\n\n{a}").should eq [%(h1("Title")), %(text("b"))]
+  end
+
+  it "keeps the style of a block when a later attribute list has none" do
+    blocks("[quote]\n[#id]\ntext").should eq blocks("[#id]\n[quote]\ntext")
+    blocks("[discrete]\n[.role]\n= Title\ntext").should eq [%(h1("Title")), %(text("text"))]
+    blocks("[quote]\n[,Bob]\ntext").should eq [%(text("text"))]
+  end
+
+  it "prefers lists and macros to an underlined title marked as discrete" do
+    blocks("[discrete]\n* a\n----\ncode\n----").should eq [%(ul[text("a")]), %(code:("code"))]
+    blocks("[float]\nterm::\n------\ncode\n------").last.should eq %(code:("code"))
+    blocks("* a\n---").should eq [%(h2("* a"))]
+  end
+
+  it "reads no underlined titles in lists" do
+    blocks("- x\n* a\n----\ncode\n----").should eq [%(ul[column1[text("x"), ul[text("a")]]]), %(code:("code"))]
+    blocks("* a\n+\n[discrete]\nTitle\n-----\ncode\n-----").should eq [%(ul("loose")[column1[text("a"), text("Title")]]), %(code:("code"))]
+    blocks("* a\n\nTitle\n-----\ntext").should eq [%(ul[text("a")]), %(h2("Title")), %(text("text"))]
   end
 
   it "keeps or drops lines by conditionals" do

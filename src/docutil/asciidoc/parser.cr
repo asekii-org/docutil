@@ -24,32 +24,37 @@ module DocUtil::AsciiDoc
     # Nothing is committed while the partial last line is parsed, so taking
     # it back only drops its lines and the preprocessor state it changed.
 
-    private SECTION   = /^(={1,6}|\#{1,6})[ \t]+(\S.*?)(?:[ \t]+\1)?$/
-    private ENTRY     = /^:(!?)(\w[\w-]*)(!?):(?:[ \t]+(.*))?$/
-    private ATTRLIST  = /^\[(|[#.%\w{,"'].*)\]$/
-    private ANCHOR    = /^\[\[([^\[\],\s]+)(?:,[ \t]*(.+))?\]\]$/
-    private TITLE     = /^\.([^\s.].*)$/
-    private MACRO     = /^(\w[\w-]*)::(\S*?)\[(.*)\]$/
-    private BREAK     = /^(?:'{3,}|<{3,}|([-*_])( ?)\1\2\1)$/
-    private UNORDERED = /^[ \t]*(-|\*{1,5})[ \t]+(.*)$/
-    private ORDERED   = /^[ \t]*(\.{1,5}|\d+\.|[a-zA-Z]\.|[ivxIVX]+\))[ \t]+(.*)$/
-    private DESCRIBED = /^(?!\/\/[^\/])[ \t]*([^ \t].*?)(:{2,4}|;;)(?:[ \t]+(.*))?$/
-    private CALLOUT   = /^<(\d+|\.)>[ \t]+(.*)$/
-    private CHECK     = /^\[([ xX*])\][ \t]+(.*)$/
-    private NOTICE    = /^(NOTE|TIP|IMPORTANT|CAUTION|WARNING):[ \t]+(.*)$/
-    private DIRECTIVE = /^(\\)?(include|ifdef|ifndef|ifeval|endif)::([^\[]*)\[(.*)\]$/
-    private EVAL      = /^(.+?)[ \t]*(==|!=|<=|>=|<|>)[ \t]*(.+)$/
-    private TAG       = /\b(tag|end)::([\w-]+)\[\]$/
-    private COLUMN    = /^(?:(\d+)\*)?([<^>])?(?:\.([<^>]))?(?:\d+%?|~)?([a-z])?$/
-    private SPEC      = "(?:(\\d+(?:\\.\\d+)?|\\.\\d+)([*+]))?([<^>])?(?:\\.([<^>]))?([a-z])?"
-    private SPEC_LINE = Regex.new("^[ \\t]*#{SPEC}$")
-    private SPEC_END  = Regex.new("[ \\t]+#{SPEC}$")
+    private SECTION    = /^(={1,6}|\#{1,6})[ \t]+(\S.*?)(?:[ \t]+\1)?$/
+    private UNDERLINE  = /^([=\-~^+])\1*$/
+    private UNDERLINED = /^(?!\.).*[\p{L}\p{M}\p{Nd}\p{Pc}]/
+    private ENTRY      = /^:(!?)(\w[\w-]*)(!?):(?:[ \t]+(.*))?$/
+    private ATTRLIST   = /^\[(|[#.%\w{,"'].*)\]$/
+    private ANCHOR     = /^\[\[([^\[\],\s]+)(?:,[ \t]*(.+))?\]\]$/
+    private TITLE      = /^\.([^\s.].*)$/
+    private MACRO      = /^(\w[\w-]*)::(\S*?)\[(.*)\]$/
+    private BREAK      = /^(?:'{3,}|<{3,}|([-*_])( ?)\1\2\1)$/
+    private UNORDERED  = /^[ \t]*(-|\*{1,5})[ \t]+(.*)$/
+    private ORDERED    = /^[ \t]*(\.{1,5}|\d+\.|[a-zA-Z]\.|[ivxIVX]+\))[ \t]+(.*)$/
+    private DESCRIBED  = /^(?!\/\/[^\/])[ \t]*([^ \t].*?)(:{2,4}|;;)(?:[ \t]+(.*))?$/
+    private CALLOUT    = /^<(\d+|\.)>[ \t]+(.*)$/
+    private CHECK      = /^\[([ xX*])\][ \t]+(.*)$/
+    private NOTICE     = /^(NOTE|TIP|IMPORTANT|CAUTION|WARNING):[ \t]+(.*)$/
+    private DIRECTIVE  = /^(\\)?(include|ifdef|ifndef|ifeval|endif)::([^\[]*)\[(.*)\]$/
+    private EVAL       = /^(.+?)[ \t]*(==|!=|<=|>=|<|>)[ \t]*(.+)$/
+    private TAG        = /\b(tag|end)::([\w-]+)\[\]$/
+    private COLUMN     = /^(?:(\d+)\*)?([<^>])?(?:\.([<^>]))?(?:\d+%?|~)?([a-z])?$/
+    private SPEC       = "(?:(\\d+(?:\\.\\d+)?|\\.\\d+)([*+]))?([<^>])?(?:\\.([<^>]))?([a-z])?"
+    private SPEC_LINE  = Regex.new("^[ \\t]*#{SPEC}$")
+    private SPEC_END   = Regex.new("[ \\t]+#{SPEC}$")
 
     # The kinds of block a delimiter line opens, by its character.
     private DELIMITERS = {
       '-' => Context::Listing, '.' => Context::Literal, '_' => Context::Quote, '=' => Context::Example,
       '*' => Context::Sidebar, '+' => Context::Pass, '/' => Context::Comment,
     }
+
+    # The levels of underlined titles, by the character of the underline.
+    private UNDERLINES = {'=' => 1, '-' => 2, '~' => 3, '^' => 4, '+' => 5}
 
     # The admonition labels and styles.
     private ADMONITIONS = {"NOTE", "TIP", "IMPORTANT", "CAUTION", "WARNING"}
@@ -165,6 +170,8 @@ module DocUtil::AsciiDoc
     @cur = State.new
     @conds = [] of Bool
     @pre = {} of String => String
+    # Include lines that could not be read, by identity: an escaped one has the same text.
+    @unread = Set(String).new.compare_by_identity
     @saved = {[] of Bool, {} of String => String}
     @depth = 0
     @list = 0
@@ -246,14 +253,20 @@ module DocUtil::AsciiDoc
     # includes, and adds the other lines.
     private def preprocess(text : String, from : String?, depth : Int32) : Nil
       if text.includes?("::") && (m = DIRECTIVE.match(text))
-        return push(text[1..]) if m[1]?
+        if m[1]?
+          push(text[1..]) unless skipping?
+          return
+        end
         name, target, content = m[2], m[3], m[4]
         case name
         when "endif"
           @conds.pop?
         when "include"
           return if skipping?
-          push(text) unless splice(target, content, from, depth)
+          unless splice(target, content, from, depth)
+            @unread << text
+            push(text)
+          end
         else
           single = name != "ifeval" && !content.empty?
           if skipping?
@@ -411,6 +424,8 @@ module DocUtil::AsciiDoc
         position += 1
         if position == 1 && value =~ /^[\w-]*(?:[#.%][\w-]+)+$/
           value = shorthand(value, meta)
+          # `[#id]` below `[quote]` adds to it.
+          next if value.empty? && meta.attributes.has_key?("1")
         end
         meta.attributes[position.to_s] = value
       end
@@ -480,12 +495,14 @@ module DocUtil::AsciiDoc
       return tag(:other, i) if i >= ls.size
       line = ls[i]
       src = meta.start || i
-      if m = SECTION.match(line)
-        level = m[1].size + (@cur.attributes["leveloffset"]?.try(&.to_i?) || 0)
-        return tag(:heading, header(ls, i, m[2], into)) if level == 1 && @depth == 0 && !@cur.started?
+      floating = meta.style.in?("discrete", "float")
+      if t = section_title(ls, i, floating)
+        level, title, j = t
+        level += @cur.attributes["leveloffset"]?.try(&.to_i?) || 0
+        return tag(:heading, header(ls, j, title, into)) if level == 1 && @depth == 0 && !@cur.started? && !floating
         @cur.started = true if @depth == 0
-        into << @builder.heading(level.clamp(1, 6), spans(m[2]))
-        return tag(:heading, i + 1)
+        into << @builder.heading(level.clamp(1, 6), spans(title))
+        return tag(:heading, j)
       end
       @cur.started = true if @depth == 0
       if ctx = delimiter(line)
@@ -500,7 +517,8 @@ module DocUtil::AsciiDoc
         emit(into, node, meta)
         return tag(region_kind(ctx), j)
       end
-      if m = MACRO.match(line)
+      # Only an include that could not be read is a macro; other directives here were escaped.
+      if (m = MACRO.match(line)) && (!DIRECTIVE.matches?(line) || @unread.includes?(line))
         emit(into, block_macro(m, meta, ls[src..i]), meta)
         return tag(:directive, i + 1)
       end
@@ -550,14 +568,28 @@ module DocUtil::AsciiDoc
       end
     end
 
-    # Reads the document header at line *i*, titled *title*; returns the
-    # index of the line after it.
-    private def header(ls : Array(String), i : Int32, title : String, into : Array(N)) : Int32
+    # Returns the level and text of the section title at line *i*, if there
+    # is one, and the index of the line after it. A title with an underline
+    # is only read outside of lists, and in other blocks only if *floating*.
+    # List markers, delimiters and macros win over a *floating* one.
+    private def section_title(ls : Array(String), i : Int32, floating : Bool) : {Int32, String, Int32}?
+      line = ls[i]
+      if m = SECTION.match(line)
+        return {m[1].size, m[2], i + 1}
+      end
+      return unless @list == 0 && (@depth == 0 || floating) && (u = ls[i + 1]?) && (m = UNDERLINE.match(u))
+      return unless (line.size - u.size).abs <= 1 && UNDERLINED.matches?(line)
+      return if floating && (marker(line) || delimiter(line) || MACRO.matches?(line))
+      {UNDERLINES[m[1][0]], line.strip, i + 2}
+    end
+
+    # Reads the document header, titled *title*, whose other lines start at
+    # line *j*; returns the index of the line after it.
+    private def header(ls : Array(String), j : Int32, title : String, into : Array(N)) : Int32
       @cur.started = true
       attrs = @cur.attributes
       attrs["doctitle"] = Inline.substitute(title, attrs)
       into << @builder.heading(1, spans(title))
-      j = i + 1
       phase = 0
       while j < ls.size && !ls[j].empty?
         l = ls[j]
