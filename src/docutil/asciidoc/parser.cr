@@ -157,9 +157,9 @@ module DocUtil::AsciiDoc
       end
     end
 
-    # A top-level block: its nodes, the index of the line after it and the
-    # state after it.
-    private record Element(T), nodes : Array(T), last : Int32, state : State
+    # A top-level block: its kind, its nodes, the indexes of its first line and
+    # of the line after it, and the state after it.
+    private record Element(T), kind : RegionKind, nodes : Array(T), first : Int32, last : Int32, state : State
 
     @state = State.new
     @cur = State.new
@@ -169,6 +169,7 @@ module DocUtil::AsciiDoc
     @depth = 0
     @list = 0
     @ancestors = [] of String
+    @kind = RegionKind::Other # kind of the block that `#block` read last
 
     # Returns *lines* parsed as blocks.
     protected def nodes(lines : Array(String)) : Array(N)
@@ -231,8 +232,9 @@ module DocUtil::AsciiDoc
           next
         end
         blocks = [] of N
+        first = i
         i = block(@lines, i, blocks)
-        elements << Element(N).new(blocks, i, @cur.copy)
+        elements << Element(N).new(@kind, blocks, first, i, @cur.copy)
       end
       keep = live? ? 0 : Math.max(elements.size - 2, 0)
       return unless done = commit(elements, keep)
@@ -437,6 +439,14 @@ module DocUtil::AsciiDoc
       end
     end
 
+    # Notes the kind of the block that ends before line *i*; returns *i*. Called
+    # after the nested blocks are parsed, so the outermost block sets the kind
+    # last.
+    private def tag(kind : RegionKind, i : Int32) : Int32
+      @kind = kind
+      i
+    end
+
     # Parses the block at line *i*, with the lines before it that apply to
     # it, into *into*; returns the index of the line after it.
     private def block(ls : Array(String), i : Int32, into : Array(N)) : Int32
@@ -467,15 +477,15 @@ module DocUtil::AsciiDoc
           break
         end
       end
-      return i if i >= ls.size
+      return tag(:other, i) if i >= ls.size
       line = ls[i]
       src = meta.start || i
       if m = SECTION.match(line)
         level = m[1].size + (@cur.attributes["leveloffset"]?.try(&.to_i?) || 0)
-        return header(ls, i, m[2], into) if level == 1 && @depth == 0 && !@cur.started?
+        return tag(:heading, header(ls, i, m[2], into)) if level == 1 && @depth == 0 && !@cur.started?
         @cur.started = true if @depth == 0
         into << @builder.heading(level.clamp(1, 6), spans(m[2]))
-        return i + 1
+        return tag(:heading, i + 1)
       end
       @cur.started = true if @depth == 0
       if ctx = delimiter(line)
@@ -488,45 +498,56 @@ module DocUtil::AsciiDoc
                else                styled(ctx, meta.style, meta, content, source, line)
                end
         emit(into, node, meta)
-        return j
+        return tag(region_kind(ctx), j)
       end
       if m = MACRO.match(line)
         emit(into, block_macro(m, meta, ls[src..i]), meta)
-        return i + 1
+        return tag(:directive, i + 1)
       end
       if BREAK.matches?(line)
         emit(into, @builder.rule, meta)
-        return i + 1
+        return tag(:rule, i + 1)
       end
       if mk = marker(line)
         node, j = list(ls, i, mk, meta)
         emit(into, node, meta)
-        return j
+        return tag(mk.kind.description? ? RegionKind::Definitions : RegionKind::List, j)
       end
       if !meta.style && (m = NOTICE.match(line))
         j = paragraph_end(ls, i)
         lines = [m[2]] + ls[(i + 1)...j].reject { |l| comment?(l) }
         emit(into, styled(Context::Paragraph, m[1], meta, lines, ls[src...j]), meta)
-        return j
+        return tag(:paragraph, j)
       end
       if line.starts_with?('>') && (line.size == 1 || line[1] == ' ')
         j = DocUtil.scan(ls, i, &.starts_with?('>'))
         children = nodes(ls[i...j].map { |l| l.lchop('>').lchop(' ') })
         emit(into, @builder.quote(children, nil), meta)
-        return j
+        return tag(:quote, j)
       end
       if line[0].whitespace?
         j = DocUtil.scan(ls, i) { |l| !l.empty? && !(@list > 0 && (l == "+" || marker(l))) }
         lines = dedent(ls[i...j])
         node = styled(Context::Literal, meta.style, meta, lines, ls[src...j])
         emit(into, node, meta)
-        return j
+        return tag(:literal, j)
       end
       j = paragraph_end(ls, i)
       lines = ls[i...j].reject { |l| comment?(l) }
       node = styled(Context::Paragraph, meta.style, meta, lines, ls[src...j])
       emit(into, node, meta)
-      j
+      # A style such as `[source]` or `[verse]` changes how the lines are read.
+      tag(meta.style ? RegionKind::Other : RegionKind::Paragraph, j)
+    end
+
+    # Returns the region kind of a delimited block of context *ctx*.
+    private def region_kind(ctx : Context) : RegionKind
+      case ctx
+      when .table?                                then RegionKind::Table
+      when .quote?                                then RegionKind::Quote
+      when .listing?, .literal?, .fenced?, .pass? then RegionKind::Literal
+      else                                             RegionKind::Other
+      end
     end
 
     # Reads the document header at line *i*, titled *title*; returns the

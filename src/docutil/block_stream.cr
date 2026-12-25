@@ -26,7 +26,10 @@ module DocUtil
     end
 
     @lines = [] of String
+    @rows = [] of Int32 # source line of each of `@lines`
     @shown = [] of N
+    @regions = [] of Region
+    @tail = [] of Region # regions of the blocks that can still change
 
     protected def initialize(nodes : Builder(N), @root : N, @dir : -> String?)
       super(nodes)
@@ -39,6 +42,14 @@ module DocUtil
     # directory.
     def dir : String?
       @dir.call
+    end
+
+    # Returns the source lines of the top-level blocks read so far, in order.
+    # Blocks at the end can still change with the next `#feed`. Text read
+    # from an included file belongs to the line that includes it, so blocks
+    # can share a line there.
+    def regions : Array(Region)
+      @regions + @tail
     end
 
     # Returns the only node of *nodes*, else a column of them, *gap* blank
@@ -65,8 +76,10 @@ module DocUtil
     # Adds *text* to the lines to parse.
     private def push(text : String) : Nil
       @lines << text
+      @rows << @row
       log do
         @lines.pop
+        @rows.pop
         nil
       end
     end
@@ -87,10 +100,28 @@ module DocUtil
           @shown << node if n >= keep
         end
       end
+      @tail.clear
+      elements.each_with_index do |e, n|
+        next unless region = region(e.kind, e.first, e.last)
+        (n < keep ? @regions : @tail) << region
+      end
       return if keep == 0
       done = elements[keep - 1]
       @lines = @lines[done.last..]
+      @rows = @rows[done.last..]
       done
+    end
+
+    # Returns the region of the lines *first* to before *last* of `@lines`
+    # without the blank lines around them, or nil when all are blank.
+    private def region(kind : RegionKind, first : Int32, last : Int32) : Region?
+      while last > first && @lines[last - 1].blank?
+        last -= 1
+      end
+      while first < last && @lines[first].blank?
+        first += 1
+      end
+      Region.new(kind, @rows[first], @rows[last - 1]) if first < last
     end
   end
 end
