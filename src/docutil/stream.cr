@@ -11,6 +11,7 @@ module DocUtil
     @undo = [] of Proc(Nil)
     @partial = ""
     @live = false
+    @row = 0 # source line being read
 
     protected def initialize(@nodes : Builder(N))
     end
@@ -24,6 +25,7 @@ module DocUtil
       from = 0
       while nl = text.byte_index(0x0A_u8, from)
         line(text.byte_slice(from, nl - from).rchop('\r'))
+        @row += 1
         from = nl + 1
       end
       @partial = from == 0 ? text : text.byte_slice(from)

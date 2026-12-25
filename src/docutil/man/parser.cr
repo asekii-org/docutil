@@ -70,9 +70,13 @@ module DocUtil::Man
       end
     end
 
-    # A top-level block: its only node, the line after it, whether parsing may
-    # resume there, and the roff and page state after it.
-    private record Element(T), nodes : {T}, last : Int32, point : Bool, roff : RoffState, state : State
+    # The macros that start a section.
+    private SECTIONS = {"SH", "SS", "Sh", "Ss"}
+
+    # A top-level block: its kind, its only node, its first line, the line after
+    # it, whether parsing may resume there, and the roff and page state after it.
+    private record Element(T), kind : RegionKind, nodes : {T}, first : Int32, last : Int32, point : Bool,
+      roff : RoffState, state : State
 
     # The text of a paragraph as it grows: spans, then roff text not yet
     # read into spans.
@@ -165,9 +169,16 @@ module DocUtil::Man
       @toks = Roff.new(@roff, ->(name : String) { read(name) }).run(@lines)
       @t = 0
       elements = [] of Element(N)
-      while node = block(NONE)
+      first = 0
+      loop do
+        name = @toks[@t]?.try(&.name)
+        break unless node = block(NONE)
         tok = @toks[@t - 1]
-        elements << Element(N).new({node}, tok.last, tok.point?, tok.state, @cur.copy)
+        kind = name && SECTIONS.includes?(name) ? RegionKind::Heading : RegionKind::Other
+        # Blocks from one `.so` line all end after that line.
+        first = Math.min(first, tok.last - 1)
+        elements << Element(N).new(kind, {node}, first, tok.last, tok.point?, tok.state, @cur.copy)
+        first = tok.last
       end
       keep = 0
       unless live?

@@ -92,6 +92,35 @@ that fits the language.
   table borders and indentation. A feed costs the size of the unsettled
   tail.
 
+Source lines
+------------
+
+``regions`` of the reStructuredText, AsciiDoc and man parsers tells which
+source lines each top-level block takes, for programs that edit the source
+and not the nodes:
+
+.. code-block:: crystal
+
+   parser.feed("Title\n=====\n\nSome text\n")
+   parser.regions.map { |r| {r.kind, r.first, r.last} }
+   # => [{Heading, 0, 1}, {Paragraph, 3, 3}]
+
+Lines count from 0 and ``last`` belongs to the block. Blank lines around a
+block are in no region. The list holds the settled blocks and those that
+more input can still change, so read it again after each ``feed``.
+
+- Only top-level blocks have a region; a list is one region, whatever its
+  items hold.
+- reStructuredText comments, targets, substitution definitions and a lone
+  ``::`` have a region although they make no node.
+- An AsciiDoc region starts at the comments, attribute entries and block
+  attributes before its block. Blocks from an included file all have the
+  line of the include, so regions can share a line.
+- Man pages only tell ``Heading`` from ``Other``, and lines at the end that
+  show nothing are in no region.
+
+``Markdown::Parser`` has no regions.
+
 An example
 ----------
 

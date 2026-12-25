@@ -62,7 +62,7 @@ module DocUtil::RestructuredText
     # A top-level block: its nodes, the indexes of its first line and of
     # the line after it, the state after it and its texts that show
     # substitutions.
-    private record Element(T), nodes : Array(T), first : Int32, last : Int32, state : State,
+    private record Element(T), kind : RegionKind, nodes : Array(T), first : Int32, last : Int32, state : State,
       texts : Array({T, String})
 
     @state = State.new
@@ -71,6 +71,7 @@ module DocUtil::RestructuredText
     @made = [] of {N, String}
     @subs_shown = {} of String => String
     @loose = false
+    @kind = RegionKind::Other # kind of the block that `#block` read last
 
     # Returns *lines* parsed as blocks.
     protected def nodes(lines : Array(String)) : Array(N)
@@ -161,7 +162,7 @@ module DocUtil::RestructuredText
         blocks = [] of N
         first = i
         i = block(@lines, i, blocks)
-        elements << Element(N).new(blocks, first, i, @cur.copy, @made[mark..])
+        elements << Element(N).new(@kind, blocks, first, i, @cur.copy, @made[mark..])
       end
       resolve
       keep = live? ? 0 : Math.max(elements.size - 1, 0)
@@ -182,51 +183,58 @@ module DocUtil::RestructuredText
       @pending.each { |(t, raw)| @builder.text(t, Inline.spans(raw, subs)) }
     end
 
+    # Notes the kind of the block that ends before line *i*; returns *i*. The
+    # argument is parsed first, so the outermost block sets the kind last.
+    private def tag(kind : RegionKind, i : Int32) : Int32
+      @kind = kind
+      i
+    end
+
     # Parses the block at line *i*, not blank, into *into*; returns the
     # index of the line after it.
     private def block(ls : Array(String), i : Int32, into : Array(N)) : Int32
       line = ls[i]
       if @cur.literal?
         @cur.literal = false
-        return literal(ls, i, into) if indent(line) > 0 || QUOTED.matches?(line)
+        return tag(:literal, literal(ls, i, into)) if indent(line) > 0 || QUOTED.matches?(line)
       end
       if indent(line) > 0
         body, j = indented(ls, i)
         into << block_quote(body)
-        return j
+        return tag(:quote, j)
       end
       if c = adornment(line)
         if (t = ls[i + 1]?) && !t.blank? && (u = ls[i + 2]?) && adornment(u) == c
           heading(t.strip, "#{c}#{c}", into)
-          return i + 3
+          return tag(:heading, i + 3)
         end
         if line.rstrip.size >= 4 && (i + 1 >= ls.size || ls[i + 1].blank?)
           into << @builder.rule
-          return i + 1
+          return tag(:rule, i + 1)
         end
       end
       if (u = ls[i + 1]?) && (m = UNDERLINE.match(u)) && (c = m[1][0]) && !adornment(line) &&
          (u.rstrip.size >= line.strip.size || u.rstrip.size >= 4)
         heading(line.strip, c.to_s, into)
-        return i + 2
+        return tag(:heading, i + 2)
       end
-      return simple_table(ls, i, into) if SIMPLE.matches?(line) && (n = ls[i + 1]?) && !n.blank?
+      return tag(:table, simple_table(ls, i, into)) if SIMPLE.matches?(line) && (n = ls[i + 1]?) && !n.blank?
       return grid_table(ls, i, into) if GRID.matches?(line)
       return explicit(ls, i, into) if line.starts_with?("..") && (line.size == 2 || line[2] == ' ')
       if line.starts_with?("__ ")
-        return indented(ls, i + 1)[1]
+        return tag(:target, indented(ls, i + 1)[1])
       end
       if m = BULLET.match(line)
-        return bullet_list(ls, i, into)
+        return tag(:list, bullet_list(ls, i, into))
       end
       if (m = ENUM.match(line)) && (m[1]?.nil? || m[3] == ")")
-        return enumerated(ls, i, into, m)
+        return tag(:list, enumerated(ls, i, into, m))
       end
-      return fields(ls, i, into) if FIELD.matches?(line)
-      return options(ls, i, into) if option(ls, i)
-      return doctest(ls, i, into) if line.starts_with?(">>>")
-      return line_block(ls, i, into) if line.starts_with?('|') && (line.size == 1 || line[1] == ' ')
-      return definitions(ls, i, into) if definition?(ls, i)
+      return tag(:fields, fields(ls, i, into)) if FIELD.matches?(line)
+      return tag(:options, options(ls, i, into)) if option(ls, i)
+      return tag(:doctest, doctest(ls, i, into)) if line.starts_with?(">>>")
+      return tag(:line_block, line_block(ls, i, into)) if line.starts_with?('|') && (line.size == 1 || line[1] == ' ')
+      return tag(:definitions, definitions(ls, i, into)) if definition?(ls, i)
       paragraph(ls, i, into)
     end
 
@@ -260,7 +268,7 @@ module DocUtil::RestructuredText
         raw = raw == "::" ? "" : raw.ends_with?(" ::") ? raw[0...-3] : raw[0...-1]
       end
       into << text(raw) unless raw.empty?
-      j
+      tag(:paragraph, j)
     end
 
     private def bullet_list(ls : Array(String), i : Int32, into : Array(N)) : Int32
@@ -430,14 +438,17 @@ module DocUtil::RestructuredText
 
     private def explicit(ls : Array(String), i : Int32, into : Array(N)) : Int32
       line = ls[i]
-      return notes(ls, i, into) if NOTE_DEF.matches?(line)
+      return tag(:footnote, notes(ls, i, into)) if NOTE_DEF.matches?(line)
       body, j = indented(ls, i + 1)
+      kind = line.starts_with?(".. _") ? RegionKind::Target : RegionKind::Comment
       if m = SUBST.match(line)
+        kind = RegionKind::Substitution
         substitution(m[1], m[2].downcase, [m[3]? || ""] + body)
       elsif m = DIRECTIVE.match(line)
+        kind = RegionKind::Directive
         directive(m[1].downcase, m[2]? || "", body, ls[i...j], into)
       end
-      j
+      tag(kind, j)
     end
 
     private def notes(ls : Array(String), i : Int32, into : Array(N)) : Int32
@@ -613,7 +624,7 @@ module DocUtil::RestructuredText
         table << cells unless cells.empty?
       end
       into << @builder.table(cols, head > 0, table)
-      j
+      tag(:table, j)
     end
 
     private def table(rows : Array(Array(N)), header : Int32) : N

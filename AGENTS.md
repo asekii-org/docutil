@@ -16,7 +16,13 @@
 - `BlockStream(N) < Stream(N)`: shared base of the reStructuredText, man
   and AsciiDoc parsers; gives each its constructors, `builder` and `dir`
   (`macro inherited`), the line buffer and `commit(elements, keep)` for
-  `sync`.
+  `sync`. `#regions : Array(Region)` gives the source lines of the
+  top-level blocks read so far, the unsettled ones included.
+- `Region(kind : RegionKind, first, last)`: rows from 0, `last` inclusive,
+  no blank lines at the ends. An `Element` passed to `commit` needs `kind`,
+  `first` and `last`; `Stream#feed` counts `@row`, `BlockStream#push` keeps
+  it per line. Parsers set the kind after nested parsing (`tag`), so the
+  outermost block wins.
 - `DocUtil::Builder(N)`: `add(parent, child)`, `remove(parent, child)`,
   `destroy(node)` (no-op by default).
 - `Markdown::Builder(N)`: `code(language?)`, `append`, `bytesize`,
