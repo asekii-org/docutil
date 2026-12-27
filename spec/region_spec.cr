@@ -3,6 +3,10 @@ require "file_utils"
 
 private alias Kind = DocUtil::RegionKind
 
+private def md_parser
+  DocUtil::Markdown::Parser.new(MarkdownTree.new, Node.new("root"))
+end
+
 private def rst_parser(dir : String? = nil)
   Rst::Parser.new(RstTree.new, Node.new("root"), dir: dir)
 end
@@ -176,6 +180,75 @@ More text.
 .B \-a
 An option.
 MAN
+
+private MD = <<-'MD'
+# Title
+
+Setext
+======
+
+Some text
+on two lines
+| a | b |
+|---|---|
+| 1 | 2 |
+
+| c |
+|---|
+| 3 |
+
+- one
+
+  lazy
+
+  - nested
+- two
+
+```crystal
+puts 1
+
+puts 2
+```
+
+    indented
+
+    more
+
+***
+
+> a quote
+goes on
+
+Last words
+MD
+
+describe DocUtil::Markdown::Parser do
+  describe "#regions" do
+    it "gives the kind and lines of the blocks" do
+      regions(md_parser, MD).should eq([
+        {Kind::Heading, 0, 0}, {Kind::Heading, 2, 3}, {Kind::Paragraph, 5, 6},
+        {Kind::Table, 7, 9}, {Kind::Table, 11, 13}, {Kind::List, 15, 20},
+        {Kind::Literal, 22, 26}, {Kind::Literal, 28, 30}, {Kind::Rule, 32, 32},
+        {Kind::Quote, 34, 35}, {Kind::Paragraph, 37, 37},
+      ])
+    end
+
+    it "does not depend on how the source is cut" do
+      expect_steady(MD) { md_parser }
+      expect_steady("a\n---\nb\n| x |\n|---|\n\n1. a\n\n\n   b\nc") { md_parser }
+    end
+
+    it "puts every line that is not blank in one region" do
+      parser = md_parser
+      parser.feed(MD)
+      expect_cover(parser.regions, MD)
+    end
+
+    it "is empty without blocks" do
+      regions(md_parser, "\n\n").should be_empty
+    end
+  end
+end
 
 describe DocUtil::BlockStream do
   describe "#regions" do

@@ -95,9 +95,8 @@ that fits the language.
 Source lines
 ------------
 
-``regions`` of the reStructuredText, AsciiDoc and man parsers tells which
-source lines each top-level block takes, for programs that edit the source
-and not the nodes:
+``regions`` of each parser tells which source lines each top-level block
+takes, for programs that edit the source and not the nodes:
 
 .. code-block:: crystal
 
@@ -118,8 +117,8 @@ more input can still change, so read it again after each ``feed``.
   line of the include, so regions can share a line.
 - Man pages only tell ``Heading`` from ``Other``, and lines at the end that
   show nothing are in no region.
-
-``Markdown::Parser`` has no regions.
+- A Markdown region starts where its block does, so a table right under a
+  paragraph has its own region.
 
 An example
 ----------
