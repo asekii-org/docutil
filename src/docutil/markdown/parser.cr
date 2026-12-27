@@ -151,6 +151,7 @@ module DocUtil::Markdown
         if k.paragraph? && (level = setext?(np))
           para = @stack[c].para.not_nil!
           heading = @md.heading(level, Inline.spans(para.raw))
+          @md.locate(heading, @regions[-1].first) if c == 1
           swap(@stack[c - 1].node, para.node, heading)
           turn(:heading) if c == 1
           close(c)
@@ -257,8 +258,11 @@ module DocUtil::Markdown
         loosen(@stack[c - 1]) if !parent.empty? && parent.gap?
         parent.empty = false
       end
+      if c == 0
+        @md.locate(node, @row)
+        @regions << Region.new(region, @row, @row)
+      end
       add(parent.node, node)
-      @regions << Region.new(region, @row, @row) if c == 0
       return c unless kind
       @stack << Block(N).new(kind, node)
       @stack.size - 1
@@ -332,6 +336,7 @@ module DocUtil::Markdown
       end
       table = @md.table(aligns)
       if nl.empty?
+        @md.locate(table, @regions[-1].first) if c == 1
         swap(@stack[c - 1].node, para.node, table)
         turn(:table) if c == 1
         close(c)
@@ -339,7 +344,10 @@ module DocUtil::Markdown
       else
         set(para, head)
         open(c - 1, table, Kind::Table)
-        split_header if c == 1
+        if c == 1
+          split_header
+          @md.locate(table, @row - 1)
+        end
       end
       row(@stack.last, header)
       true

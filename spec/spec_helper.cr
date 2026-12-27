@@ -7,6 +7,7 @@ class Node
   property text : String
   getter children : Array(Node)
   property spans = [] of DocUtil::Span
+  property line : Int32?
 
   def initialize(@kind : String, @text : String = "", @children : Array(Node) = [] of Node)
   end
@@ -31,6 +32,10 @@ class MarkdownTree < DocUtil::Markdown::Builder(Node)
 
   def destroy(node : Node) : Nil
     @destroyed += 1
+  end
+
+  def locate(node : Node, line : Int32) : Nil
+    node.line = line
   end
 
   def code(language : String?) : Node
@@ -118,6 +123,10 @@ module BlockTree
 
   def destroy(node : Node) : Nil
     @destroyed += 1
+  end
+
+  def locate(node : Node, line : Int32) : Nil
+    node.line = line
   end
 
   def heading(level : Int32, spans : Array(DocUtil::Span)) : Node

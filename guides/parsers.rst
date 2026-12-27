@@ -120,6 +120,9 @@ more input can still change, so read it again after each ``feed``.
 - A Markdown region starts where its block does, so a table right under a
   paragraph has its own region.
 
+To know the line of a node instead, override ``Builder#locate``: it gets each
+top-level node and its first source line before the node is added.
+
 An example
 ----------
 
