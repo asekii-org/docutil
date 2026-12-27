@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.5.0] - 2026-12-27
+
+### Added
+
+- report the source lines of markdown blocks
+
 ## [0.4.1] - 2026-12-25
 
 ### Fixed
@@ -19,4 +25,3 @@ All notable changes to this project are documented in this file.
 ### Fixed
 
 - parse rst underscores and AsciiDoc non-ASCII tables
-

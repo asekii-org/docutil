@@ -94,16 +94,16 @@ module DocUtil
         @nodes.destroy(node)
       end
       @shown.clear
+      @tail.clear
       elements.each_with_index do |e, n|
+        if region = region(e.kind, e.first, e.last)
+          (n < keep ? @regions : @tail) << region
+        end
         e.nodes.each do |node|
+          @nodes.locate(node, region.first) if region
           @nodes.add(@root, node)
           @shown << node if n >= keep
         end
-      end
-      @tail.clear
-      elements.each_with_index do |e, n|
-        next unless region = region(e.kind, e.first, e.last)
-        (n < keep ? @regions : @tail) << region
       end
       return if keep == 0
       done = elements[keep - 1]

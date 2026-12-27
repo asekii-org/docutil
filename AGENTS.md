@@ -16,8 +16,12 @@
 - `BlockStream(N) < Stream(N)`: shared base of the reStructuredText, man
   and AsciiDoc parsers; gives each its constructors, `builder` and `dir`
   (`macro inherited`), the line buffer and `commit(elements, keep)` for
-  `sync`. `#regions : Array(Region)` gives the source lines of the
+  `sync`.
+- `#regions : Array(Region)` on every parser gives the source lines of the
   top-level blocks read so far, the unsettled ones included.
+- `Builder#locate(node, line)` (no-op by default) gives a top-level node's
+  first source line before `add`, and again when an earlier line joins it.
+  Blocks without a region are not located.
 - `Region(kind : RegionKind, first, last)`: rows from 0, `last` inclusive,
   no blank lines at the ends. An `Element` passed to `commit` needs `kind`,
   `first` and `last`; `Stream#feed` counts `@row`, `BlockStream#push` keeps

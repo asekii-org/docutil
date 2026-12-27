@@ -19,5 +19,11 @@ module DocUtil
     # by default.
     def destroy(node : N) : Nil
     end
+
+    # Takes the source line, from 0, a block at the top level starts on.
+    # Called with *node* before `#add`, and again when more lines turn out
+    # to belong to it. Does nothing by default.
+    def locate(node : N, line : Int32) : Nil
+    end
   end
 end

@@ -3,6 +3,10 @@ require "file_utils"
 
 private alias Kind = DocUtil::RegionKind
 
+private def md_parser
+  DocUtil::Markdown::Parser.new(MarkdownTree.new, Node.new("root"))
+end
+
 private def rst_parser(dir : String? = nil)
   Rst::Parser.new(RstTree.new, Node.new("root"), dir: dir)
 end
@@ -176,6 +180,107 @@ More text.
 .B \-a
 An option.
 MAN
+
+private MD = <<-'MD'
+# Title
+
+Setext
+======
+
+Some text
+on two lines
+| a | b |
+|---|---|
+| 1 | 2 |
+
+| c |
+|---|
+| 3 |
+
+- one
+
+  lazy
+
+  - nested
+- two
+
+```crystal
+puts 1
+
+puts 2
+```
+
+    indented
+
+    more
+
+***
+
+> a quote
+goes on
+
+Last words
+MD
+
+describe DocUtil::Markdown::Parser do
+  describe "#regions" do
+    it "gives the kind and lines of the blocks" do
+      regions(md_parser, MD).should eq([
+        {Kind::Heading, 0, 0}, {Kind::Heading, 2, 3}, {Kind::Paragraph, 5, 6},
+        {Kind::Table, 7, 9}, {Kind::Table, 11, 13}, {Kind::List, 15, 20},
+        {Kind::Literal, 22, 26}, {Kind::Literal, 28, 30}, {Kind::Rule, 32, 32},
+        {Kind::Quote, 34, 35}, {Kind::Paragraph, 37, 37},
+      ])
+    end
+
+    it "does not depend on how the source is cut" do
+      expect_steady(MD) { md_parser }
+      expect_steady("a\n---\nb\n| x |\n|---|\n\n1. a\n\n\n   b\nc") { md_parser }
+    end
+
+    it "puts every line that is not blank in one region" do
+      parser = md_parser
+      parser.feed(MD)
+      expect_cover(parser.regions, MD)
+    end
+
+    it "is empty without blocks" do
+      regions(md_parser, "\n\n").should be_empty
+    end
+  end
+end
+
+# Returns the kind and first line of the top-level nodes of *root*.
+private def located(root : Node) : Array({String, Int32?})
+  root.children.map { |n| {n.kind, n.line} }
+end
+
+describe DocUtil::Builder do
+  describe "#locate" do
+    it "gives the first line of Markdown blocks" do
+      src = "one\n\nTitle\n=====\n\ntext\na | b\n--|--\n1 | 2\n\n- x\n\n  y\n"
+      located(markdown(src)).should eq([{"text", 0}, {"h1", 2}, {"text", 5}, {"table:Start,Start", 6}, {"ul", 10}])
+    end
+
+    it "gives the first line of a table that starts its block" do
+      located(markdown("a\n\nb | c\n--|--\n")).should eq([{"text", 0}, {"table:Start,Start", 2}])
+    end
+
+    it "gives the same lines however the source is cut" do
+      whole = located(markdown(MD))
+      root = Node.new("root")
+      parser = DocUtil::Markdown::Parser.new(MarkdownTree.new, root)
+      MD.each_char { |c| parser.feed(c.to_s) }
+      located(root).should eq(whole)
+    end
+
+    it "gives the first line of reStructuredText, man and AsciiDoc blocks" do
+      located(rst("Title\n=====\n\none\n\n* x\n")).should eq([{"h1", 0}, {"text", 3}, {"ul", 5}])
+      located(man(".SH NAME\nfoo\n.SH TEXT\nbar\n")).compact_map(&.[1]).should eq([0, 1, 2, 3])
+      located(adoc("one\n\n* x\n")).should eq([{"text", 0}, {"ul", 2}])
+    end
+  end
+end
 
 describe DocUtil::BlockStream do
   describe "#regions" do

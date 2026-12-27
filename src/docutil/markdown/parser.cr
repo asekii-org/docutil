@@ -62,6 +62,9 @@ module DocUtil::Markdown
     @tab = false
     @closed = true
     @blank = false
+    @regions = [] of Region
+    @kept = 0             # regions before the partial line
+    @last : Region? = nil # the last of them, which that line can change
 
     # Adds the blocks to *root* with *builder*.
     def initialize(builder @md : Builder(N), root : N)
@@ -69,12 +72,24 @@ module DocUtil::Markdown
       @stack = [Block(N).new(Kind::Document, root)]
     end
 
+    # Returns the source lines of the top-level blocks read so far, in order.
+    # The last block can still change with the next `#feed`.
+    def regions : Array(Region)
+      @regions.dup
+    end
+
     protected def save : Nil
       @saved = @stack.map(&.dup)
+      @kept = @regions.size
+      @last = @regions.last?
     end
 
     protected def restore : Nil
       @stack = @saved
+      @regions.truncate(0, @kept)
+      if last = @last
+        @regions[-1] = last
+      end
     end
 
     protected def sync : Nil
@@ -88,6 +103,7 @@ module DocUtil::Markdown
       @tab = false
       @blank = false
       place
+      @regions[-1] = @regions[-1].copy_with(last: @row) unless @regions.empty? || text.blank?
       @stack.each { |b| b.gap = false if b.kind.item? } unless @blank
     end
 
@@ -126,7 +142,7 @@ module DocUtil::Markdown
         end
         if ch == '#' && (level = atx?(np))
           heading = @md.heading(level, Inline.spans(atx_text(np + level)))
-          open(c, heading)
+          open(c, heading, region: :heading)
           return
         end
         if ch.in?('`', '~') && fence(c, np, ind)
@@ -135,7 +151,9 @@ module DocUtil::Markdown
         if k.paragraph? && (level = setext?(np))
           para = @stack[c].para.not_nil!
           heading = @md.heading(level, Inline.spans(para.raw))
+          @md.locate(heading, @regions[-1].first) if c == 1
           swap(@stack[c - 1].node, para.node, heading)
+          turn(:heading) if c == 1
           close(c)
           return
         end
@@ -143,7 +161,7 @@ module DocUtil::Markdown
           return
         end
         if thematic?(np)
-          open(c, @md.rule)
+          open(c, @md.rule, region: :rule)
           return
         end
         if item = item(c, np, ind)
@@ -229,7 +247,7 @@ module DocUtil::Markdown
     # Adds *node* to the open block at *c*, after closing the blocks that
     # cannot hold it; opens it as a block of *kind* when given. Returns
     # the index of the block that holds what follows.
-    private def open(c : Int32, node : N, kind : Kind? = nil) : Int32
+    private def open(c : Int32, node : N, kind : Kind? = nil, region : RegionKind = region_kind(kind)) : Int32
       close(c + 1)
       while (k = @stack[c].kind).paragraph? || k.table? || (k.list? && kind != Kind::Item)
         close(c)
@@ -240,10 +258,38 @@ module DocUtil::Markdown
         loosen(@stack[c - 1]) if !parent.empty? && parent.gap?
         parent.empty = false
       end
+      if c == 0
+        @md.locate(node, @row)
+        @regions << Region.new(region, @row, @row)
+      end
       add(parent.node, node)
       return c unless kind
       @stack << Block(N).new(kind, node)
       @stack.size - 1
+    end
+
+    # Returns what a top-level block opened as *kind* holds.
+    private def region_kind(kind : Kind?) : RegionKind
+      case kind
+      when Kind::Quote                 then RegionKind::Quote
+      when Kind::List                  then RegionKind::List
+      when Kind::Paragraph             then RegionKind::Paragraph
+      when Kind::Fence, Kind::Indented then RegionKind::Literal
+      when Kind::Table                 then RegionKind::Table
+      else                                  RegionKind::Other
+      end
+    end
+
+    # Makes the last region, a paragraph, one of *kind*.
+    private def turn(kind : RegionKind) : Nil
+      @regions[-1] = @regions[-1].copy_with(kind: kind)
+    end
+
+    # Moves the header row of the table just opened, the line before this
+    # one, from the region of the paragraph to that of the table.
+    private def split_header : Nil
+      @regions[-2] = @regions[-2].copy_with(last: @row - 2)
+      @regions[-1] = @regions[-1].copy_with(first: @row - 1)
     end
 
     # Closes the open blocks from index *i* on.
@@ -290,12 +336,18 @@ module DocUtil::Markdown
       end
       table = @md.table(aligns)
       if nl.empty?
+        @md.locate(table, @regions[-1].first) if c == 1
         swap(@stack[c - 1].node, para.node, table)
+        turn(:table) if c == 1
         close(c)
         @stack << Block(N).new(Kind::Table, table)
       else
         set(para, head)
         open(c - 1, table, Kind::Table)
+        if c == 1
+          split_header
+          @md.locate(table, @row - 1)
+        end
       end
       row(@stack.last, header)
       true
