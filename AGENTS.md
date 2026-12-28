@@ -64,4 +64,5 @@
 - Guides in `guides/`: `builders.rst`, `markdown.rst`,
   `restructured_text.rst`, `man.rst`, `asciidoc.rst`, `parsers.rst` (subclassing `Stream(N)`:
   `line`/`save`/`restore`, undo through `add`/`swap`/`log` while
-  `live?`, `sync` once per feed).
+  `live?`, `sync` once per feed). Every guide starts with a comment
+  holding `title`, `description` and `tags` as YAML front matter.

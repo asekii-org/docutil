@@ -1,3 +1,10 @@
+..
+   ---
+   title: Writing parsers
+   description: Write a streaming parser for another markup language or line format.
+   tags: [parser, streaming, undo, testing]
+   ---
+
 Writing parsers
 ===============
 

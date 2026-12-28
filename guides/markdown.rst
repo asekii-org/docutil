@@ -1,3 +1,10 @@
+..
+   ---
+   title: Markdown
+   description: Read CommonMark with GitHub tables and strikethrough, and build it through a builder of your own.
+   tags: [markdown, commonmark, parser, builder]
+   ---
+
 Markdown
 ========
 

@@ -1,3 +1,10 @@
+..
+   ---
+   title: reStructuredText
+   description: Read reStructuredText and build it through a builder that decides what directives show.
+   tags: [restructuredtext, directives, parser, builder]
+   ---
+
 reStructuredText
 ================
 
