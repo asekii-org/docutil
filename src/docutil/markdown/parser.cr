@@ -80,7 +80,7 @@ module DocUtil::Markdown
 
     @fronted = true            # the lines so far can start front matter
     @front = [] of String      # those lines
-    @made = [] of Proc(Nil)    # undoes what they made
+    @made = [] of Proc(Nil)    # takes out the nodes they made
     @front_kept = {true, 0, 0} # the three before the partial line
     @closed_front = false      # the partial line closed front matter
 
@@ -120,9 +120,20 @@ module DocUtil::Markdown
       @touched.clear
     end
 
-    protected def log(&block : -> Nil) : Nil
-      super(&block)
-      @made << block if @fronted
+    # `@made` holds no other change: the nodes are dropped, and undoing each
+    # text would keep a copy of it per line.
+    protected def add(parent : N, child : N) : Nil
+      super
+      @made << -> { drop(parent, child) } if @fronted
+    end
+
+    protected def swap(parent : N, old : N, new : N) : Nil
+      super
+      return unless @fronted
+      @made << -> do
+        drop(parent, new)
+        @nodes.add(parent, old)
+      end
     end
 
     protected def line(text : String) : Nil

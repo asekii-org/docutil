@@ -155,6 +155,8 @@ describe DocUtil::Markdown::Parser do
       tree.texts.should eq 1
       parser.feed("---\n")
       tree.texts.should eq 1
+      DocUtil::Markdown::Parser.new(tree, Node.new("root")).feed("---\na: 1\n---\n")
+      tree.texts.should eq 1
     end
   end
 

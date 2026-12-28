@@ -27,7 +27,7 @@ class MarkdownTree < DocUtil::Markdown::Builder(Node)
   end
 
   def remove(parent : Node, child : Node) : Nil
-    parent.children.delete(child)
+    parent.children.delete(child) || raise "#{child} is not in #{parent}"
   end
 
   def destroy(node : Node) : Nil

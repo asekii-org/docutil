@@ -73,10 +73,13 @@ the document is read:
   item, a comment, an indented or a blank line, and at least one must be
   a key. Other documents that start with a ``---`` line keep it as a
   thematic break.
+- Two ``---`` lines with nothing between them are an empty block, for which
+  ``front_matter`` gets ``""``. CommonMark reads them as two breaks.
 - Until the closing line arrives, the lines show as Markdown. They are then
   taken back with ``remove`` and ``destroy``.
 - ``front_matter`` can be called more than once when the closing line comes
-  in pieces, so replace what you kept before. An empty block gives ``""``.
+  in pieces, so replace what you kept before. Rely on it only once that line
+  is complete: ``---`` can still grow into ``----``, which closes nothing.
 
 How blocks are built
 --------------------
