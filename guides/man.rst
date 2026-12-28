@@ -1,3 +1,10 @@
+..
+   ---
+   title: Manual pages
+   description: Read manual pages written in man or mdoc and build them through a builder of your own.
+   tags: [man, mdoc, parser, builder]
+   ---
+
 Manual pages
 ============
 

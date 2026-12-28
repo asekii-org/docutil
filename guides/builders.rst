@@ -1,3 +1,10 @@
+..
+   ---
+   title: Building trees
+   description: Write a builder that turns parsed documents into widgets, HTML or any other nodes.
+   tags: [builder, tree, streaming, testing]
+   ---
+
 Building trees
 ==============
 

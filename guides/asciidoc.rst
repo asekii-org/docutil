@@ -1,3 +1,10 @@
+..
+   ---
+   title: AsciiDoc
+   description: Read AsciiDoc as Asciidoctor does and build it through a builder of your own.
+   tags: [asciidoc, parser, builder]
+   ---
+
 AsciiDoc
 ========
 
