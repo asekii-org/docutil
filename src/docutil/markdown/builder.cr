@@ -52,5 +52,11 @@ module DocUtil::Markdown
 
     # Cuts *table* back to its first *rows* rows.
     abstract def truncate_rows(table : N, rows : Int32) : Nil
+
+    # Returns a node showing *text*, the YAML between the delimiters of the
+    # front matter the document starts with, or nil to show nothing. Returns
+    # nil by default.
+    def front_matter(text : String) : N?
+    end
   end
 end

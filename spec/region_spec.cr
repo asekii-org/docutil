@@ -244,6 +244,15 @@ describe DocUtil::Markdown::Parser do
       expect_cover(parser.regions, MD)
     end
 
+    it "gives front matter a region, and the lines after it theirs" do
+      src = "---\na: 1\n\nb: 2\n---\n\n# T\ntext"
+      regions(md_parser, src).should eq([
+        {Kind::FrontMatter, 0, 4}, {Kind::Heading, 6, 6}, {Kind::Paragraph, 7, 7},
+      ])
+      expect_steady(src) { md_parser }
+      expect_steady("---\na: 1\nb") { md_parser }
+    end
+
     it "is empty without blocks" do
       regions(md_parser, "\n\n").should be_empty
     end

@@ -18,6 +18,7 @@ module DocUtil
     Target
     Substitution
     Comment
+    FrontMatter
     Other
   end
 

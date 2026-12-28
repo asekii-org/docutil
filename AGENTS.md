@@ -34,6 +34,9 @@
   `text(node, spans)`, `list(ordered, start)`, `item(tight)`,
   `tight(list, items, tight)`, `table(aligns)`, `add_row(table, cells)`,
   `rows`, `truncate_rows`. Blocks are added to parents by the parser.
+  `front_matter(text) : N?` (nil by default) gets the YAML of a leading
+  `---` block unparsed; it shows as Markdown until its closing line, and
+  has the region `FrontMatter`.
 - `BlockBuilder(N)` returns whole blocks: `heading(level, spans)` (1 =
   outermost), `text(spans)`, `rule`, `code(text, language)` (`""` none),
   `column(children, gap)`, `quote(children, attribution?)`, `list(items,

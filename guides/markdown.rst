@@ -34,8 +34,49 @@ What it reads
   destination as the span's ``target``), autolinks (``mailto:`` added to
   an email address), backslash escapes, entities, hard breaks.
 
+- YAML front matter, see below.
+
 HTML blocks, link reference definitions and footnotes are not read; their
 lines show as paragraphs.
+
+Front matter
+------------
+
+A document can start with metadata between two lines of ``---`` (the
+second can be ``...``):
+
+.. code-block:: text
+
+   ---
+   title: Pen
+   tags: [colors, attributes]
+   ---
+
+   # Pen
+
+It shows nothing by default. To use it, override ``front_matter``, which
+gets the text between the delimiters as written; docutil does not read the
+YAML. Return a node to show, or nil. This keeps the text, to be parsed once
+the document is read:
+
+.. code-block:: crystal
+
+   getter metadata = ""
+
+   def front_matter(text : String) : Element?
+     @metadata = text
+     nil
+   end
+
+- The first ``---`` must be the first line, with no blank line after it.
+- Every line up to the second must read as YAML: ``key: value``, a list
+  item, a comment, an indented or a blank line, and at least one must be
+  a key. Other documents that start with a ``---`` line keep it as a
+  thematic break.
+- Until the closing line arrives, the lines show as Markdown. They are then
+  taken back with ``remove`` and ``destroy``.
+- ``front_matter`` can be called more than once when the closing line comes
+  in pieces, so replace what you kept before. An empty block gives ``""``.
 
 How blocks are built
 --------------------

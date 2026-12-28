@@ -36,7 +36,128 @@ private def streamed(src : String, step : Int32) : Node
   root
 end
 
+# Shows front matter as a node of its own.
+private class FrontTree < MarkdownTree
+  def front_matter(text : String) : Node?
+    Node.new("front", text)
+  end
+end
+
+# Counts the texts set.
+private class CountingTree < MarkdownTree
+  getter texts = 0
+
+  def text(node : Node, spans : Array(DocUtil::Span)) : Nil
+    @texts += 1
+    super
+  end
+end
+
+private def fronted(src : String) : String
+  root = Node.new("root")
+  DocUtil::Markdown::Parser.new(FrontTree.new, root).feed(src)
+  root.to_s
+end
+
+# Returns what a reader can see of *parser*'s document: each block with its
+# line, and the regions.
+private def seen(root : Node, parser)
+  {root.children.map { |n| {n.to_s, n.line} }, parser.regions}
+end
+
+# Expects *src* fed one character at a time to show after each what the text
+# so far shows when fed whole.
+private def expect_prefixes(src : String, tree : MarkdownTree.class) : Nil
+  root = Node.new("root")
+  parser = DocUtil::Markdown::Parser.new(tree.new, root)
+  src.each_char_with_index do |c, i|
+    parser.feed(c.to_s)
+    whole_root = Node.new("root")
+    whole = DocUtil::Markdown::Parser.new(tree.new, whole_root)
+    whole.feed(src[..i])
+    seen(root, parser).should eq(seen(whole_root, whole)), "after #{src[..i].inspect}"
+  end
+end
+
 describe DocUtil::Markdown::Parser do
+  describe "front matter" do
+    it "is shown by the builder, by default not at all" do
+      src = "---\ntitle: A: b\n\ntags:\n- x\n  # y\n---\n\n# T\n"
+      markdown(src).to_s.should eq %(root[h1("T")])
+      fronted(src).should eq %(root[front("title: A: b\\n\\ntags:\\n- x\\n  # y"), h1("T")])
+    end
+
+    it "can have empty values, brackets, quoted keys and a comment first" do
+      markdown("---\ntitle: \ndescription:\ntags: []\n---\ntext\n").to_s.should eq %(root[text("text")])
+      markdown("---\n# note\n\"a b\": [\n  x\n]\n---\ntext\n").to_s.should eq %(root[text("text")])
+    end
+
+    it "can be empty, end in dots, in CRLF lines and without a line break" do
+      fronted("---\n---\ntext").should eq %(root[front, text("text")])
+      fronted("---\na: 1\n...\ntext").should eq %(root[front("a: 1"), text("text")])
+      fronted("---\r\na: 1\r\n---\r\ntext\r\n").should eq %(root[front("a: 1"), text("text")])
+      fronted("--- \na: 1\n---").should eq %(root[front("a: 1")])
+    end
+
+    it "is Markdown until it is closed" do
+      fronted("---\na: 1\nb: 2\n").should eq %(root[rule, text("a: 1 b: 2")])
+      fronted("---\na: 1\n----\n").should eq %(root[rule, h2("a: 1")])
+    end
+
+    it "is not read where a rule starts the document" do
+      fronted("---\n\na: 1\n\n---\n").should eq %(root[rule, text("a: 1"), rule])
+      fronted("---\nprose\n---\n").should eq %(root[rule, h2("prose")])
+      fronted("---\na: 1\n\nprose\n\n---\n").should eq %(root[rule, text("a: 1"), text("prose"), rule])
+      fronted("---\n# T\n\n- x\n\n---\n").should eq %(root[rule, h1("T"), ul[item[text("x")]], rule])
+      fronted("---\n**a**: 1\n---\n").should eq %(root[rule, h2("a: 1")])
+    end
+
+    it "is read at the start only, once" do
+      fronted("\n---\na: 1\n---\n").should eq %(root[rule, h2("a: 1")])
+      fronted("---\na: 1\n---\n---\nb: 2\n---\n").should eq %(root[front("a: 1"), rule, h2("b: 2")])
+    end
+
+    it "shows after each character what the text so far shows as a whole" do
+      [
+        "---\ntitle: A\n\ntags:\n- x\n\n- y\nb: |\n  c\n\n    d\n---\n\n# T\n\ntext\n",
+        "---\ntitle: \ndescription: \ntags: []\n---\n\ntext",
+        "---\r\na: 1\r\n...\r\ntext\r\n- x",
+        "---\n---\n---\n",
+        "---\na: 1\n--- x\n---\n",
+        "---\na: 1\n----\nb: 2\n---\n",
+        "---\n\na: 1\n\n---\n",
+        "---\nprose\n---\n",
+        "---\na: 1\n\nprose\n---\n",
+        "---\na | b: c\n- | -\n---\n",
+        "---\n# a\n\n- x\n---\ntext\n",
+        SAMPLE,
+      ].each do |src|
+        expect_prefixes(src, MarkdownTree)
+        expect_prefixes(src, FrontTree)
+      end
+    end
+
+    it "destroys the blocks it was shown as" do
+      root = Node.new("root")
+      tree = MarkdownTree.new
+      parser = DocUtil::Markdown::Parser.new(tree, root)
+      parser.feed("---\na: 1\n")
+      tree.destroyed.should eq 0
+      parser.feed("---\n")
+      root.children.should be_empty
+      tree.destroyed.should eq 2
+    end
+
+    it "sets no text on the blocks it destroyed" do
+      tree = CountingTree.new
+      parser = DocUtil::Markdown::Parser.new(tree, Node.new("root"))
+      parser.feed("---\na: 1\n")
+      tree.texts.should eq 1
+      parser.feed("---\n")
+      tree.texts.should eq 1
+    end
+  end
+
   it "builds each block" do
     markdown(SAMPLE).children.map(&.to_s).should eq [
       %(h1("Title")),
