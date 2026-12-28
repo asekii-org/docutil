@@ -1,6 +1,7 @@
 module DocUtil::Markdown
   # Parses Markdown into nodes of a `Builder` as the text streams in:
-  # CommonMark blocks, with GFM tables and strikethrough.
+  # CommonMark blocks, with GFM tables and strikethrough, and YAML front
+  # matter (`Builder#front_matter`).
   #
   # Streamed and whole input give the same nodes. Text after the last line
   # break shows at once, and the nodes made for it are taken back
@@ -16,6 +17,17 @@ module DocUtil::Markdown
     # continues, and a closed block is never touched again. A paragraph
     # is set again as lines join it; a paragraph followed by an underline
     # becomes a heading, by a delimiter row a GFM table.
+    #
+    # Only its closing line tells front matter from a document that starts
+    # with a rule, so its lines are read as Markdown until then, and what
+    # they made is taken back.
+
+    # A line of a YAML mapping's top level that starts with a key.
+    private FRONT_KEY = /\A[^\s\-#:,?\[\]{}&*!|>%@`].*?:(?:\s|\z)/
+    # Any other line front matter can hold: blank, indented, a comment, a
+    # list item, the end of a list or mapping in brackets.
+    private FRONT_REST = /\A(?:\s|\z|#|[\]}]|-(?:\s|\z))/
+
     private enum Kind
       Document
       Quote
@@ -66,6 +78,12 @@ module DocUtil::Markdown
     @kept = 0             # regions before the partial line
     @last : Region? = nil # the last of them, which that line can change
 
+    @fronted = true            # the lines so far can start front matter
+    @front = [] of String      # those lines
+    @made = [] of Proc(Nil)    # takes out the nodes they made
+    @front_kept = {true, 0, 0} # the three before the partial line
+    @closed_front = false      # the partial line closed front matter
+
     # Adds the blocks to *root* with *builder*.
     def initialize(builder @md : Builder(N), root : N)
       super(@md)
@@ -82,10 +100,15 @@ module DocUtil::Markdown
       @saved = @stack.map(&.dup)
       @kept = @regions.size
       @last = @regions.last?
+      @front_kept = {@fronted, @front.size, @made.size}
     end
 
     protected def restore : Nil
       @stack = @saved
+      @fronted, lines, made = @front_kept
+      @front.truncate(0, lines)
+      @made.truncate(0, made)
+      return reopen_front if @closed_front
       @regions.truncate(0, @kept)
       if last = @last
         @regions[-1] = last
@@ -97,7 +120,24 @@ module DocUtil::Markdown
       @touched.clear
     end
 
+    # `@made` holds no other change: the nodes are dropped, and undoing each
+    # text would keep a copy of it per line.
+    protected def add(parent : N, child : N) : Nil
+      super
+      @made << -> { drop(parent, child) } if @fronted
+    end
+
+    protected def swap(parent : N, old : N, new : N) : Nil
+      super
+      return unless @fronted
+      @made << -> do
+        drop(parent, new)
+        @nodes.add(parent, old)
+      end
+    end
+
     protected def line(text : String) : Nil
+      return if @fronted && front(text)
       @s = text
       @pos = @col = 0
       @tab = false
@@ -105,6 +145,76 @@ module DocUtil::Markdown
       place
       @regions[-1] = @regions[-1].copy_with(last: @row) unless @regions.empty? || text.blank?
       @stack.each { |b| b.gap = false if b.kind.item? } unless @blank
+    end
+
+    # Reads *text* as the next line of front matter; returns true when it
+    # closes it.
+    private def front(text : String) : Bool
+      if front_end?(text)
+        close_front
+        return true
+      end
+      if front_line?(text)
+        @front << text
+      else
+        @fronted = false
+        forget_front
+      end
+      false
+    end
+
+    private def front_end?(text : String) : Bool
+      return false if @front.empty? || !text.rstrip.in?("---", "...")
+      @front.size == 1 || @front.any?(&.matches?(FRONT_KEY))
+    end
+
+    private def front_line?(text : String) : Bool
+      return text.rstrip == "---" if @front.empty?
+      return false if @front.size == 1 && text.blank?
+      text.matches?(FRONT_REST) || text.matches?(FRONT_KEY)
+    end
+
+    # Puts front matter in place of the blocks its lines made.
+    private def close_front : Nil
+      @fronted = false
+      @closed_front = live?
+      take_back_front
+      @regions << Region.new(:front_matter, 0, @row)
+      if node = @md.front_matter(@front[1..].join('\n'))
+        @md.locate(node, 0)
+        add(@stack[0].node, node)
+      end
+      forget_front
+    end
+
+    # Makes the blocks of the lines again that the partial line took back.
+    private def reopen_front : Nil
+      @closed_front = false
+      @stack.truncate(0, 1)
+      @regions.clear
+      @made.clear
+      lines = @front
+      @front = [] of String
+      row = @row
+      lines.each_with_index do |text, i|
+        @row = i
+        line(text)
+      end
+      @row = row
+    end
+
+    private def take_back_front : Nil
+      @made.reverse_each &.call
+      @stack.truncate(0, 1)
+      @regions.clear
+      @touched.clear
+    end
+
+    # Drops the lines and what undoes them, unless `#restore` needs them.
+    private def forget_front : Nil
+      return if live?
+      @front.clear
+      @made.clear
     end
 
     # Puts the line in the deepest open block it continues, or in new

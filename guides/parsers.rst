@@ -119,6 +119,8 @@ more input can still change, so read it again after each ``feed``.
   items hold.
 - reStructuredText comments, targets, substitution definitions and a lone
   ``::`` have a region although they make no node.
+- Markdown front matter has a region, ``FrontMatter``, also when the builder
+  makes no node for it.
 - An AsciiDoc region starts at the comments, attribute entries and block
   attributes before its block. Blocks from an included file all have the
   line of the include, so regions can share a line.

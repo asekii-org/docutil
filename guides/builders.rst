@@ -60,8 +60,8 @@ The base builder
   calls in a test.
 
 Each language adds the methods that make its blocks:
-``DocUtil::Markdown::Builder(N)`` (see ``markdown.rst``) changes blocks as
-lines arrive; the others make whole blocks through
+``DocUtil::Markdown::Builder(N)`` (see ``markdown.rst``, also for front
+matter) changes blocks as lines arrive; the others make whole blocks through
 ``DocUtil::BlockBuilder(N)``. A builder is a plain object; it may keep a
 reference to whatever makes your nodes.
 

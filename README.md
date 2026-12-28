@@ -6,7 +6,8 @@ blocks through a `Builder` you write, and takes back the nodes of the
 partial last line when more text comes, so streamed and whole input give
 the same tree.
 
-- Markdown: CommonMark blocks, GFM tables and strikethrough; inline
+- Markdown: CommonMark blocks, GFM tables and strikethrough, YAML front
+  matter (skipped, or handed to your builder as text); inline
   emphasis, code, links, autolinks, escapes, entities and hard breaks.
 - reStructuredText: the Docutils blocks (sections, lists, field, option
   and definition lists, literal and doctest blocks, line blocks, quotes,
